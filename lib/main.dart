@@ -12,6 +12,8 @@ import 'screens/reports_screen.dart';
 import 'screens/sales_screen.dart';
 import 'screens/add_sale_screen.dart';
 import 'database/database_helper.dart';
+import 'services/shop_profile_service.dart';
+import 'utils/constants.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,41 +29,104 @@ void main() async {
     print("❌ Error initializing database: $e");
   }
 
+  // Initialize Shop profile settings from SQLite
+  try {
+    await ShopProfileService().init();
+    print("✅ Shop profile initialized successfully");
+  } catch (e) {
+    print("❌ Error initializing shop profile: $e");
+  }
+
   runApp(MyApp());
 }
 
 class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Salar Mobile Inventory',
+    final profile = ShopProfileService();
+
+    return AnimatedBuilder(
+      animation: profile,
+      builder: (context, _) {
+        return MaterialApp(
+          title: '${profile.shopName} Inventory',
       theme: ThemeData(
-        primarySwatch: Colors.blue,
-        scaffoldBackgroundColor: Colors.grey[50],
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: AppColors.primary,
+          primary: AppColors.primary,
+          secondary: AppColors.secondary,
+          surface: Colors.white,
+          background: AppColors.background,
+        ),
+        scaffoldBackgroundColor: AppColors.background,
+        fontFamily: 'Segoe UI',
         appBarTheme: AppBarTheme(
-          backgroundColor: Colors.blue,
+          backgroundColor: AppColors.primary,
           foregroundColor: Colors.white,
           elevation: 0,
-          centerTitle: true,
+          centerTitle: false,
+          titleTextStyle: TextStyle(
+            color: Colors.white,
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+          ),
+          iconTheme: IconThemeData(color: Colors.white),
         ),
-        // ✅ CORRECT: Use CardThemeData instead of CardTheme
         cardTheme: CardThemeData(
-          elevation: 2,
+          color: Colors.white,
+          elevation: 0,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: AppColors.cardBorder, width: 1),
           ),
           margin: EdgeInsets.zero,
         ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: Colors.white,
+          contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: AppColors.cardBorder),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: AppColors.cardBorder),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(color: AppColors.primary, width: 2),
+          ),
+          hintStyle: TextStyle(color: AppColors.textMuted, fontSize: 13),
+        ),
+        elevatedButtonTheme: ElevatedButtonThemeData(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            padding: EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+            textStyle: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
         floatingActionButtonTheme: FloatingActionButtonThemeData(
-          backgroundColor: Colors.blue,
+          backgroundColor: AppColors.primary,
           foregroundColor: Colors.white,
           elevation: 4,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
         ),
-        bottomNavigationBarTheme: BottomNavigationBarThemeData(
-          backgroundColor: Colors.white,
-          selectedItemColor: Colors.blue,
-          unselectedItemColor: Colors.grey[600],
-          elevation: 8,
+        dividerTheme: DividerThemeData(
+          color: AppColors.cardBorder,
+          thickness: 1,
+          space: 1,
         ),
       ),
       initialRoute: '/',
@@ -82,5 +147,7 @@ class MyApp extends StatelessWidget {
         return MaterialPageRoute(builder: (context) => DashboardScreen());
       },
     );
+  },
+);
   }
 }

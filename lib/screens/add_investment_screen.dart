@@ -3,6 +3,8 @@ import '../models/investment_model.dart';
 import '../models/product_model.dart';
 import '../database/investment_repository.dart';
 import '../database/product_repository.dart';
+import '../utils/constants.dart';
+import '../widgets/responsive_scaffold.dart';
 
 class AddInvestmentScreen extends StatefulWidget {
   @override
@@ -46,7 +48,10 @@ class _AddInvestmentScreenState extends State<AddInvestmentScreen> {
     if (_formKey.currentState!.validate()) {
       if (_selectedType == 'product_purchase' && _selectedProduct == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Please select a product for purchase')),
+          SnackBar(
+            content: Text('Please select a product for stock purchase'),
+            backgroundColor: AppColors.danger,
+          ),
         );
         return;
       }
@@ -55,26 +60,29 @@ class _AddInvestmentScreenState extends State<AddInvestmentScreen> {
 
       try {
         Investment investment = Investment(
-          description: _descController.text,
-          amount: double.parse(_amountController.text),
+          description: _descController.text.trim(),
+          amount: double.parse(_amountController.text.trim()),
           type: _selectedType,
           productId: _selectedProduct?.id,
-          notes: _notesController.text.isNotEmpty
-              ? _notesController.text
+          notes: _notesController.text.trim().isNotEmpty
+              ? _notesController.text.trim()
               : null,
         );
 
         await _investmentRepo.addInvestment(investment);
 
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('✅ Investment added successfully')),
+          SnackBar(
+            content: Text('✅ Investment / expense logged successfully'),
+            backgroundColor: AppColors.secondary,
+          ),
         );
 
         Navigator.pop(context);
       } catch (e) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('❌ Error: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('❌ Error: $e'), backgroundColor: AppColors.danger),
+        );
       } finally {
         setState(() => _isSaving = false);
       }
@@ -84,11 +92,11 @@ class _AddInvestmentScreenState extends State<AddInvestmentScreen> {
   String _getTypeLabel(String type) {
     switch (type) {
       case 'product_purchase':
-        return 'Product Purchase';
+        return 'Product Stock Purchase';
       case 'expense':
-        return 'Expense';
+        return 'Operating Expense';
       case 'other':
-        return 'Other';
+        return 'General Investment Capital';
       default:
         return type;
     }
@@ -96,175 +104,181 @@ class _AddInvestmentScreenState extends State<AddInvestmentScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text('Add Investment')),
+    final now = DateTime.now();
+
+    return ResponsiveScaffold(
+      title: 'Add Investment / Expense',
+      currentRoute: '/add_investment',
       body: SingleChildScrollView(
-        padding: EdgeInsets.all(16),
+        padding: EdgeInsets.all(24),
         child: Form(
           key: _formKey,
-          child: Column(
-            children: [
-              // Investment Type
-              DropdownButtonFormField<String>(
-                value: _selectedType,
-                decoration: InputDecoration(
-                  labelText: 'Investment Type *',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.category),
-                ),
-                items: ['product_purchase', 'expense', 'other'].map((type) {
-                  return DropdownMenuItem(
-                    value: type,
-                    child: Text(_getTypeLabel(type)),
-                  );
-                }).toList(),
-                onChanged: (value) {
-                  setState(() {
-                    _selectedType = value!;
-                  });
-                },
-                validator: (value) {
-                  if (value == null || value.isEmpty) {
-                    return 'Please select type';
-                  }
-                  return null;
-                },
-              ),
-
-              SizedBox(height: 16),
-
-              // Product Selection (only for purchase)
-              if (_selectedType == 'product_purchase')
-                Column(
-                  children: [
-                    DropdownButtonFormField<Product>(
-                      value: _selectedProduct,
-                      decoration: InputDecoration(
-                        labelText: 'Select Product *',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.shopping_cart),
-                      ),
-                      items: _products.map((product) {
-                        return DropdownMenuItem(
-                          value: product,
-                          child: Text(
-                            '${product.name} (Stock: ${product.currentQuantity})',
-                          ),
-                        );
-                      }).toList(),
-                      onChanged: (product) {
-                        setState(() {
-                          _selectedProduct = product;
-                        });
-                      },
-                      validator: _selectedType == 'product_purchase'
-                          ? (value) {
-                              if (value == null) {
-                                return 'Please select a product';
-                              }
-                              return null;
-                            }
-                          : null,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 800),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.cardBorder),
                     ),
-                    SizedBox(height: 16),
-                  ],
-                ),
-
-              // Description
-              TextFormField(
-                controller: _descController,
-                decoration: InputDecoration(
-                  labelText: 'Description *',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.description),
-                  hintText: 'e.g., Purchased 10 iPhones',
-                ),
-                validator: (value) {
-                  if (value == null || value.isEmpty) {
-                    return 'Please enter description';
-                  }
-                  return null;
-                },
-              ),
-
-              SizedBox(height: 16),
-
-              // Amount
-              TextFormField(
-                controller: _amountController,
-                decoration: InputDecoration(
-                  labelText: 'Amount (Rs) *',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.money),
-                  prefixText: 'Rs ',
-                ),
-                keyboardType: TextInputType.number,
-                validator: (value) {
-                  if (value == null || value.isEmpty) {
-                    return 'Please enter amount';
-                  }
-                  if (double.tryParse(value) == null) {
-                    return 'Please enter valid amount';
-                  }
-                  if (double.parse(value) <= 0) {
-                    return 'Amount must be greater than 0';
-                  }
-                  return null;
-                },
-              ),
-
-              SizedBox(height: 16),
-
-              // Notes
-              TextFormField(
-                controller: _notesController,
-                decoration: InputDecoration(
-                  labelText: 'Notes (Optional)',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.note),
-                ),
-                maxLines: 3,
-              ),
-
-              SizedBox(height: 24),
-
-              // Current Date Display
-              Card(
-                child: ListTile(
-                  leading: Icon(Icons.calendar_today, color: Colors.blue),
-                  title: Text('Investment Date'),
-                  subtitle: Text(DateTime.now().toString().split(' ')[0]),
-                  trailing: Icon(Icons.info, color: Colors.grey),
-                ),
-              ),
-
-              SizedBox(height: 24),
-
-              // Save Button
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
-                  onPressed: _isSaving ? null : _saveInvestment,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green,
-                  ),
-                  child: _isSaving
-                      ? CircularProgressIndicator(color: Colors.white)
-                      : Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.save, color: Colors.white),
-                            SizedBox(width: 10),
-                            Text(
-                              'SAVE INVESTMENT',
-                              style: TextStyle(color: Colors.white),
-                            ),
-                          ],
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Entry Details',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
                         ),
-                ),
+                        SizedBox(height: 16),
+                        DropdownButtonFormField<String>(
+                          value: _selectedType,
+                          decoration: InputDecoration(
+                            labelText: 'Investment / Expense Type *',
+                            prefixIcon: Icon(Icons.category_rounded),
+                          ),
+                          items: ['product_purchase', 'expense', 'other'].map((type) {
+                            return DropdownMenuItem(
+                              value: type,
+                              child: Text(_getTypeLabel(type)),
+                            );
+                          }).toList(),
+                          onChanged: (value) {
+                            setState(() {
+                              _selectedType = value!;
+                            });
+                          },
+                        ),
+                        SizedBox(height: 14),
+                        if (_selectedType == 'product_purchase') ...[
+                          DropdownButtonFormField<Product>(
+                            value: _selectedProduct,
+                            decoration: InputDecoration(
+                              labelText: 'Target Product in Catalog *',
+                              prefixIcon: Icon(Icons.shopping_bag_rounded),
+                            ),
+                            items: _products.map((product) {
+                              return DropdownMenuItem(
+                                value: product,
+                                child: Text('${product.name} (In stock: ${product.currentQuantity})'),
+                              );
+                            }).toList(),
+                            onChanged: (product) {
+                              setState(() {
+                                _selectedProduct = product;
+                              });
+                            },
+                            validator: _selectedType == 'product_purchase'
+                                ? (value) => value == null ? 'Please select target product' : null
+                                : null,
+                          ),
+                          SizedBox(height: 14),
+                        ],
+                        TextFormField(
+                          controller: _descController,
+                          decoration: InputDecoration(
+                            labelText: 'Description / Purpose *',
+                            hintText: 'e.g. Purchased 10 units iPhone 13 from Supplier X',
+                            prefixIcon: Icon(Icons.description_rounded),
+                          ),
+                          validator: (value) {
+                            if (value == null || value.trim().isEmpty) {
+                              return 'Please enter description';
+                            }
+                            return null;
+                          },
+                        ),
+                        SizedBox(height: 14),
+                        TextFormField(
+                          controller: _amountController,
+                          decoration: InputDecoration(
+                            labelText: 'Amount Paid / Invested *',
+                            prefixText: 'Rs ',
+                            prefixIcon: Icon(Icons.payments_rounded),
+                          ),
+                          keyboardType: TextInputType.number,
+                          validator: (value) {
+                            if (value == null || value.isEmpty) return 'Please enter amount';
+                            final amt = double.tryParse(value);
+                            if (amt == null || amt <= 0) return 'Enter a valid amount';
+                            return null;
+                          },
+                        ),
+                        SizedBox(height: 14),
+                        TextFormField(
+                          controller: _notesController,
+                          decoration: InputDecoration(
+                            labelText: 'Notes / Supplier Reference (Optional)',
+                            hintText: 'Receipt number, payment channel, vendor name...',
+                            prefixIcon: Icon(Icons.note_alt_rounded),
+                          ),
+                          maxLines: 2,
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  SizedBox(height: 18),
+
+                  Container(
+                    padding: EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.cardBorder),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.calendar_today_rounded, size: 18, color: AppColors.primary),
+                        SizedBox(width: 10),
+                        Text(
+                          'Entry Date: ${now.day}/${now.month}/${now.year}',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        Spacer(),
+                        Text(
+                          'Offline SQLite Protected',
+                          style: TextStyle(fontSize: 11, color: AppColors.textMuted),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  SizedBox(height: 24),
+
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: ElevatedButton.icon(
+                      onPressed: _isSaving ? null : _saveInvestment,
+                      icon: _isSaving
+                          ? SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                            )
+                          : Icon(Icons.check_circle_rounded),
+                      label: Text(
+                        _isSaving ? 'Logging Entry...' : 'SAVE INVESTMENT / EXPENSE',
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),

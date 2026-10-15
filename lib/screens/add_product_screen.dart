@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../models/product_model.dart';
 import '../database/product_repository.dart';
+import '../utils/constants.dart';
+import '../widgets/responsive_scaffold.dart';
 
 class AddProductScreen extends StatefulWidget {
   @override
@@ -16,15 +18,9 @@ class _AddProductScreenState extends State<AddProductScreen> {
   final TextEditingController _descController = TextEditingController();
   final TextEditingController _categoryController = TextEditingController();
   final TextEditingController _barcodeController = TextEditingController();
-  final TextEditingController _quantityController = TextEditingController(
-    text: '0',
-  );
-  final TextEditingController _minStockController = TextEditingController(
-    text: '5',
-  );
-  final TextEditingController _maxStockController = TextEditingController(
-    text: '100',
-  );
+  final TextEditingController _quantityController = TextEditingController(text: '0');
+  final TextEditingController _minStockController = TextEditingController(text: '5');
+  final TextEditingController _maxStockController = TextEditingController(text: '100');
   final TextEditingController _buyPriceController = TextEditingController();
   final TextEditingController _sellPriceController = TextEditingController();
 
@@ -36,34 +32,34 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
       try {
         Product product = Product(
-          name: _nameController.text,
-          description: _descController.text.isNotEmpty
-              ? _descController.text
-              : null,
-          category: _categoryController.text.isNotEmpty
-              ? _categoryController.text
-              : null,
-          barcode: _barcodeController.text.isNotEmpty
-              ? _barcodeController.text
-              : null,
-          currentQuantity: int.parse(_quantityController.text),
-          minStockLevel: int.parse(_minStockController.text),
-          maxStockLevel: int.parse(_maxStockController.text),
-          buyingPrice: double.parse(_buyPriceController.text),
-          sellingPrice: double.parse(_sellPriceController.text),
+          name: _nameController.text.trim(),
+          description: _descController.text.trim().isNotEmpty ? _descController.text.trim() : null,
+          category: _categoryController.text.trim().isNotEmpty ? _categoryController.text.trim() : null,
+          barcode: _barcodeController.text.trim().isNotEmpty ? _barcodeController.text.trim() : null,
+          currentQuantity: int.tryParse(_quantityController.text) ?? 0,
+          minStockLevel: int.tryParse(_minStockController.text) ?? 5,
+          maxStockLevel: int.tryParse(_maxStockController.text) ?? 100,
+          buyingPrice: double.tryParse(_buyPriceController.text) ?? 0,
+          sellingPrice: double.tryParse(_sellPriceController.text) ?? 0,
         );
 
         await _productRepo.addProduct(product);
 
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('✅ Product added successfully')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('✅ Product "${product.name}" registered successfully'),
+            backgroundColor: AppColors.secondary,
+          ),
+        );
 
         Navigator.pop(context);
       } catch (e) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('❌ Error: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('❌ Error: $e'),
+            backgroundColor: AppColors.danger,
+          ),
+        );
       } finally {
         setState(() => _isSaving = false);
       }
@@ -72,172 +68,235 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text('Add New Product')),
+    return ResponsiveScaffold(
+      title: 'Add New Product',
+      currentRoute: '/add_product',
       body: SingleChildScrollView(
-        padding: EdgeInsets.all(16),
+        padding: EdgeInsets.all(24),
         child: Form(
           key: _formKey,
-          child: Column(
-            children: [
-              // Product Name
-              TextFormField(
-                controller: _nameController,
-                decoration: InputDecoration(
-                  labelText: 'Product Name *',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.shopping_bag),
-                ),
-                validator: (value) {
-                  if (value == null || value.isEmpty) {
-                    return 'Please enter product name';
-                  }
-                  return null;
-                },
-              ),
-
-              SizedBox(height: 16),
-
-              // Category & Barcode in Row
-              Row(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 800),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _categoryController,
-                      decoration: InputDecoration(
-                        labelText: 'Category',
-                        border: OutlineInputBorder(),
-                      ),
+                  // Product Info Card
+                  Container(
+                    padding: EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.cardBorder),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'General Information',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+                        ),
+                        SizedBox(height: 16),
+                        TextFormField(
+                          controller: _nameController,
+                          decoration: InputDecoration(
+                            labelText: 'Product Name / Model *',
+                            hintText: 'e.g. Samsung Galaxy A55 128GB',
+                            prefixIcon: Icon(Icons.phone_android_rounded),
+                          ),
+                          validator: (value) {
+                            if (value == null || value.trim().isEmpty) {
+                              return 'Please enter product name';
+                            }
+                            return null;
+                          },
+                        ),
+                        SizedBox(height: 14),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                controller: _categoryController,
+                                decoration: InputDecoration(
+                                  labelText: 'Category',
+                                  hintText: 'e.g. Mobile, Charger, Battery',
+                                  prefixIcon: Icon(Icons.category_rounded),
+                                ),
+                              ),
+                            ),
+                            SizedBox(width: 14),
+                            Expanded(
+                              child: TextFormField(
+                                controller: _barcodeController,
+                                decoration: InputDecoration(
+                                  labelText: 'Barcode / IMEI / Serial',
+                                  hintText: 'e.g. 89201928190',
+                                  prefixIcon: Icon(Icons.qr_code_rounded),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        SizedBox(height: 14),
+                        TextFormField(
+                          controller: _descController,
+                          decoration: InputDecoration(
+                            labelText: 'Product Description / Specs (Optional)',
+                            hintText: 'Color, warranty status, variant details...',
+                            prefixIcon: Icon(Icons.notes_rounded),
+                          ),
+                          maxLines: 2,
+                        ),
+                      ],
                     ),
                   ),
-                  SizedBox(width: 10),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _barcodeController,
-                      decoration: InputDecoration(
-                        labelText: 'Barcode',
-                        border: OutlineInputBorder(),
+
+                  SizedBox(height: 18),
+
+                  // Stock & Thresholds Card
+                  Container(
+                    padding: EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.cardBorder),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Inventory Stock & Thresholds',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+                        ),
+                        SizedBox(height: 16),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                controller: _quantityController,
+                                decoration: InputDecoration(
+                                  labelText: 'Initial Quantity *',
+                                  prefixIcon: Icon(Icons.inventory_2_rounded),
+                                ),
+                                keyboardType: TextInputType.number,
+                              ),
+                            ),
+                            SizedBox(width: 14),
+                            Expanded(
+                              child: TextFormField(
+                                controller: _minStockController,
+                                decoration: InputDecoration(
+                                  labelText: 'Min Alert Level *',
+                                  prefixIcon: Icon(Icons.warning_amber_rounded),
+                                ),
+                                keyboardType: TextInputType.number,
+                              ),
+                            ),
+                            SizedBox(width: 14),
+                            Expanded(
+                              child: TextFormField(
+                                controller: _maxStockController,
+                                decoration: InputDecoration(
+                                  labelText: 'Max Stock Level *',
+                                  prefixIcon: Icon(Icons.upgrade_rounded),
+                                ),
+                                keyboardType: TextInputType.number,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  SizedBox(height: 18),
+
+                  // Pricing & Profit Card
+                  Container(
+                    padding: EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.cardBorder),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Pricing & Margins (Rs)',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+                        ),
+                        SizedBox(height: 16),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                controller: _buyPriceController,
+                                decoration: InputDecoration(
+                                  labelText: 'Cost / Buying Price *',
+                                  prefixText: 'Rs ',
+                                  prefixIcon: Icon(Icons.shopping_cart_rounded),
+                                ),
+                                keyboardType: TextInputType.number,
+                                validator: (value) {
+                                  if (value == null || value.isEmpty) return 'Enter buying price';
+                                  if (double.tryParse(value) == null) return 'Enter valid number';
+                                  return null;
+                                },
+                              ),
+                            ),
+                            SizedBox(width: 14),
+                            Expanded(
+                              child: TextFormField(
+                                controller: _sellPriceController,
+                                decoration: InputDecoration(
+                                  labelText: 'Selling Price *',
+                                  prefixText: 'Rs ',
+                                  prefixIcon: Icon(Icons.sell_rounded),
+                                ),
+                                keyboardType: TextInputType.number,
+                                validator: (value) {
+                                  if (value == null || value.isEmpty) return 'Enter selling price';
+                                  if (double.tryParse(value) == null) return 'Enter valid number';
+                                  return null;
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  SizedBox(height: 24),
+
+                  // Save Button
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: ElevatedButton.icon(
+                      onPressed: _isSaving ? null : _saveProduct,
+                      icon: _isSaving
+                          ? SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                            )
+                          : Icon(Icons.check_circle_rounded),
+                      label: Text(
+                        _isSaving ? 'Saving Product...' : 'SAVE PRODUCT TO INVENTORY',
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
                     ),
                   ),
                 ],
               ),
-
-              SizedBox(height: 16),
-
-              // Description
-              TextFormField(
-                controller: _descController,
-                decoration: InputDecoration(
-                  labelText: 'Description',
-                  border: OutlineInputBorder(),
-                ),
-                maxLines: 2,
-              ),
-
-              SizedBox(height: 16),
-
-              // Stock Levels
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _quantityController,
-                      decoration: InputDecoration(
-                        labelText: 'Current Quantity',
-                        border: OutlineInputBorder(),
-                      ),
-                      keyboardType: TextInputType.number,
-                    ),
-                  ),
-                  SizedBox(width: 10),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _minStockController,
-                      decoration: InputDecoration(
-                        labelText: 'Min Stock',
-                        border: OutlineInputBorder(),
-                      ),
-                      keyboardType: TextInputType.number,
-                    ),
-                  ),
-                  SizedBox(width: 10),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _maxStockController,
-                      decoration: InputDecoration(
-                        labelText: 'Max Stock',
-                        border: OutlineInputBorder(),
-                      ),
-                      keyboardType: TextInputType.number,
-                    ),
-                  ),
-                ],
-              ),
-
-              SizedBox(height: 16),
-
-              // Prices
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _buyPriceController,
-                      decoration: InputDecoration(
-                        labelText: 'Buying Price *',
-                        border: OutlineInputBorder(),
-                        prefixText: 'Rs ',
-                      ),
-                      keyboardType: TextInputType.number,
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Please enter buying price';
-                        }
-                        if (double.tryParse(value) == null) {
-                          return 'Please enter valid price';
-                        }
-                        return null;
-                      },
-                    ),
-                  ),
-                  SizedBox(width: 10),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _sellPriceController,
-                      decoration: InputDecoration(
-                        labelText: 'Selling Price *',
-                        border: OutlineInputBorder(),
-                        prefixText: 'Rs ',
-                      ),
-                      keyboardType: TextInputType.number,
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Please enter selling price';
-                        }
-                        if (double.tryParse(value) == null) {
-                          return 'Please enter valid price';
-                        }
-                        return null;
-                      },
-                    ),
-                  ),
-                ],
-              ),
-
-              SizedBox(height: 30),
-
-              // Save Button
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
-                  onPressed: _isSaving ? null : _saveProduct,
-                  child: _isSaving
-                      ? CircularProgressIndicator(color: Colors.white)
-                      : Text('SAVE PRODUCT'),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),

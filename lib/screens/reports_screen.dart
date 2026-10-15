@@ -3,6 +3,8 @@ import '../database/product_repository.dart';
 import '../database/investment_repository.dart';
 import '../database/sale_repository.dart';
 import 'package:intl/intl.dart';
+import '../utils/constants.dart';
+import '../widgets/responsive_scaffold.dart';
 
 class ReportsScreen extends StatefulWidget {
   @override
@@ -697,21 +699,24 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('Reports'),
-        backgroundColor: Colors.blue,
-        foregroundColor: Colors.white,
-        actions: [
-          IconButton(
-            icon: Icon(Icons.calendar_today),
-            onPressed: () => _selectMonth(context),
-          ),
-          IconButton(icon: Icon(Icons.refresh), onPressed: _loadReports),
-        ],
-      ),
+    return ResponsiveScaffold(
+      title: 'Reports & Analytics',
+      currentRoute: '/reports',
+      actions: [
+        IconButton(
+          icon: Icon(Icons.calendar_month_rounded),
+          tooltip: 'Select Month',
+          onPressed: () => _selectMonth(context),
+        ),
+        IconButton(
+          icon: Icon(Icons.refresh_rounded),
+          tooltip: 'Refresh',
+          onPressed: _loadReports,
+        ),
+        SizedBox(width: 8),
+      ],
       body: _isLoading
-          ? Center(child: CircularProgressIndicator())
+          ? Center(child: CircularProgressIndicator(color: AppColors.primary))
           : SingleChildScrollView(
               child: Column(
                 children: [

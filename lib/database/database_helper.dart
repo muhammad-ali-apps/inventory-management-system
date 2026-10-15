@@ -1,4 +1,3 @@
-import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -26,14 +25,32 @@ class DatabaseHelper {
     final dbPath = await databaseFactory.getDatabasesPath();
     final path = join(dbPath, 'inventory.db');
 
-    return await databaseFactory.openDatabase(
+    final db = await databaseFactory.openDatabase(
       path,
       options: OpenDatabaseOptions(
-        version: 2, // ✅ Increment version to 2
+        version: 3, // ✅ Increment version to 3 for settings
         onCreate: _createTables,
         onUpgrade: _upgradeDatabase, // ✅ Add onUpgrade callback
       ),
     );
+
+    // Ensure app_settings exists
+    await _ensureSettingsTable(db);
+
+    return db;
+  }
+
+  Future<void> _ensureSettingsTable(Database db) async {
+    try {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS app_settings(
+          key TEXT PRIMARY KEY,
+          value TEXT
+        )
+      ''');
+    } catch (e) {
+      print("⚠️ Error creating app_settings table: $e");
+    }
   }
 
   // ✅ ADD THIS UPGRADE METHOD
@@ -43,6 +60,10 @@ class DatabaseHelper {
     int newVersion,
   ) async {
     print("🔄 Upgrading database from version $oldVersion to $newVersion");
+
+    if (oldVersion < 3) {
+      await _ensureSettingsTable(db);
+    }
 
     if (oldVersion < 2) {
       try {
@@ -185,6 +206,14 @@ class DatabaseHelper {
         change_date TEXT,
         notes TEXT,
         FOREIGN KEY (product_id) REFERENCES products(id)
+      )
+    ''');
+
+    // App Settings Table
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS app_settings(
+        key TEXT PRIMARY KEY,
+        value TEXT
       )
     ''');
 

@@ -64,7 +64,9 @@ class InvestmentRepository {
       'SELECT SUM(amount) as total FROM investments',
     );
 
-    return result.first['total']?.toDouble() ?? 0.0;
+    return (result.isNotEmpty && result.first['total'] != null)
+        ? (result.first['total'] as num).toDouble()
+        : 0.0;
   }
 
   // Get product purchase investment
@@ -76,7 +78,9 @@ class InvestmentRepository {
       WHERE type = 'product_purchase'
     ''');
 
-    return result.first['total']?.toDouble() ?? 0.0;
+    return (result.isNotEmpty && result.first['total'] != null)
+        ? (result.first['total'] as num).toDouble()
+        : 0.0;
   }
 
   // Get other investments
@@ -88,7 +92,9 @@ class InvestmentRepository {
       WHERE type != 'product_purchase'
     ''');
 
-    return result.first['total']?.toDouble() ?? 0.0;
+    return (result.isNotEmpty && result.first['total'] != null)
+        ? (result.first['total'] as num).toDouble()
+        : 0.0;
   }
 
   // Get monthly investment
@@ -112,8 +118,11 @@ class InvestmentRepository {
     Map<String, double> typeWise = {};
 
     for (var row in result) {
-      total += row['total'] ?? 0;
-      typeWise[row['type']] = row['total']?.toDouble() ?? 0;
+      final numVal = (row['total'] as num?)?.toDouble() ?? 0.0;
+      total += numVal;
+      if (row['type'] != null) {
+        typeWise[row['type'].toString()] = numVal;
+      }
     }
 
     return {'total': total, 'type_wise': typeWise};

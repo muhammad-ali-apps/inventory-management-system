@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../models/investment_model.dart';
 import '../database/investment_repository.dart';
+import '../utils/constants.dart';
+import '../widgets/responsive_scaffold.dart';
 
 class InvestmentsScreen extends StatefulWidget {
   @override
@@ -26,7 +28,6 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
     try {
       List<Investment> investments = await _investmentRepo.getAllInvestments();
 
-      // Calculate total
       double total = 0;
       for (var inv in investments) {
         total += inv.amount;
@@ -38,6 +39,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
         _totalAmount = total;
         _isLoading = false;
       });
+      _filterInvestments(_selectedFilter);
     } catch (e) {
       print("Error loading investments: $e");
       setState(() => _isLoading = false);
@@ -50,9 +52,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
       if (type == 'all') {
         _filteredInvestments = _investments;
       } else {
-        _filteredInvestments = _investments
-            .where((inv) => inv.type == type)
-            .toList();
+        _filteredInvestments = _investments.where((inv) => inv.type == type).toList();
       }
     });
   }
@@ -60,257 +60,371 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
   IconData _getTypeIcon(String type) {
     switch (type) {
       case 'product_purchase':
-        return Icons.shopping_cart;
+        return Icons.shopping_bag_rounded;
       case 'expense':
-        return Icons.money_off;
+        return Icons.receipt_long_rounded;
       case 'other':
-        return Icons.money;
+        return Icons.account_balance_wallet_rounded;
       default:
-        return Icons.attach_money;
+        return Icons.attach_money_rounded;
     }
   }
 
   Color _getTypeColor(String type) {
     switch (type) {
       case 'product_purchase':
-        return Colors.blue;
+        return Colors.purple;
       case 'expense':
-        return Colors.red;
+        return Colors.orange;
       case 'other':
-        return Colors.green;
+        return Colors.teal;
       default:
-        return Colors.grey;
+        return AppColors.primary;
     }
   }
 
-  Widget _buildInvestmentCard(Investment investment) {
-    return Card(
-      margin: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      child: ListTile(
-        leading: Container(
-          width: 50,
-          height: 50,
-          decoration: BoxDecoration(
-            color: _getTypeColor(investment.type).withOpacity(0.2),
-            borderRadius: BorderRadius.circular(8),
+  String _formatType(String type) {
+    switch (type) {
+      case 'product_purchase':
+        return 'Product Stock Purchase';
+      case 'expense':
+        return 'Operating Expense';
+      case 'other':
+        return 'General Investment';
+      default:
+        return type.toUpperCase();
+    }
+  }
+
+  Future<void> _deleteInvestment(Investment investment) async {
+    bool? confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: Text('Delete Investment Record?'),
+          content: Text(
+            'Are you sure you want to delete "${investment.description}" (Rs ${investment.amount.toStringAsFixed(2)})?',
           ),
-          child: Center(
-            child: Icon(
-              _getTypeIcon(investment.type),
-              color: _getTypeColor(investment.type),
-              size: 24,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text('Cancel'),
             ),
-          ),
-        ),
-        title: Text(
-          investment.description,
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(investment.typeText),
-            if (investment.productName != null)
-              Text('Product: ${investment.productName!}'),
-            Text('Date: ${investment.formattedDate}'),
-            if (investment.notes != null && investment.notes!.isNotEmpty)
-              Text('Notes: ${investment.notes!}'),
-          ],
-        ),
-        trailing: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Text(
-              'Rs ${investment.amount.toStringAsFixed(2)}',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: Colors.green,
-              ),
-            ),
-            SizedBox(height: 4),
-            Container(
-              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                color: _getTypeColor(investment.type).withOpacity(0.1),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                investment.typeText.split(' ')[0],
-                style: TextStyle(
-                  fontSize: 10,
-                  color: _getTypeColor(investment.type),
-                ),
-              ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(context, true),
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
+              child: Text('Delete'),
             ),
           ],
-        ),
-        onTap: () {
-          // Investment details screen
-        },
-      ),
+        );
+      },
     );
+
+    if (confirm == true && investment.id != null) {
+      await _investmentRepo.deleteInvestment(investment.id!);
+      _loadInvestments();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Investment record deleted successfully'),
+          backgroundColor: AppColors.secondary,
+        ),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('Investments (${_filteredInvestments.length})'),
-        actions: [
-          IconButton(icon: Icon(Icons.refresh), onPressed: _loadInvestments),
-        ],
+    final productTotal = _investments
+        .where((i) => i.type == 'product_purchase')
+        .fold(0.0, (sum, i) => sum + i.amount);
+    final expenseTotal = _investments
+        .where((i) => i.type == 'expense')
+        .fold(0.0, (sum, i) => sum + i.amount);
+
+    return ResponsiveScaffold(
+      title: 'Investments & Expenses',
+      currentRoute: '/investments',
+      actions: [
+        IconButton(
+          icon: Icon(Icons.refresh_rounded),
+          tooltip: 'Refresh',
+          onPressed: _loadInvestments,
+        ),
+        SizedBox(width: 8),
+      ],
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () {
+          Navigator.pushNamed(context, '/add_investment').then((_) => _loadInvestments());
+        },
+        icon: Icon(Icons.add_rounded),
+        label: Text('Add Investment'),
+        backgroundColor: AppColors.primary,
       ),
-      body: Column(
-        children: [
-          // Summary Card
-          Card(
-            margin: EdgeInsets.all(10),
-            child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  Text(
-                    'Total Investment',
-                    style: TextStyle(fontSize: 16, color: Colors.grey),
-                  ),
-                  SizedBox(height: 8),
-                  Text(
-                    'Rs ${_totalAmount.toStringAsFixed(2)}',
-                    style: TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.green,
-                    ),
-                  ),
-                  SizedBox(height: 10),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+      body: _isLoading
+          ? Center(child: CircularProgressIndicator(color: AppColors.primary))
+          : Column(
+              children: [
+                // Summary Cards Container
+                Container(
+                  color: Colors.white,
+                  padding: EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                  child: Column(
                     children: [
-                      _buildTypeSummary('product_purchase', 'Purchase'),
-                      _buildTypeSummary('expense', 'Expense'),
-                      _buildTypeSummary('other', 'Other'),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildSummaryCard(
+                              'Total Capital',
+                              'Rs ${_totalAmount.toStringAsFixed(0)}',
+                              AppColors.primary,
+                              Icons.account_balance_wallet_rounded,
+                            ),
+                          ),
+                          SizedBox(width: 10),
+                          Expanded(
+                            child: _buildSummaryCard(
+                              'Product Purchases',
+                              'Rs ${productTotal.toStringAsFixed(0)}',
+                              Colors.purple,
+                              Icons.shopping_bag_rounded,
+                            ),
+                          ),
+                          SizedBox(width: 10),
+                          Expanded(
+                            child: _buildSummaryCard(
+                              'Operating Expenses',
+                              'Rs ${expenseTotal.toStringAsFixed(0)}',
+                              Colors.orange,
+                              Icons.receipt_long_rounded,
+                            ),
+                          ),
+                        ],
+                      ),
+                      SizedBox(height: 14),
+                      // Filter Pills
+                      Row(
+                        children: [
+                          _buildFilterPill('All Entries', 'all'),
+                          SizedBox(width: 8),
+                          _buildFilterPill('Product Purchases', 'product_purchase'),
+                          SizedBox(width: 8),
+                          _buildFilterPill('Expenses', 'expense'),
+                          SizedBox(width: 8),
+                          _buildFilterPill('Other Capital', 'other'),
+                        ],
+                      ),
                     ],
                   ),
-                ],
-              ),
-            ),
-          ),
+                ),
 
-          // Filter Chips
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.symmetric(horizontal: 10),
-            child: Row(
-              children: [
-                FilterChip(
-                  label: Text('All'),
-                  selected: _selectedFilter == 'all',
-                  onSelected: (_) => _filterInvestments('all'),
-                ),
-                SizedBox(width: 5),
-                FilterChip(
-                  label: Text('Product Purchase'),
-                  selected: _selectedFilter == 'product_purchase',
-                  onSelected: (_) => _filterInvestments('product_purchase'),
-                ),
-                SizedBox(width: 5),
-                FilterChip(
-                  label: Text('Expenses'),
-                  selected: _selectedFilter == 'expense',
-                  onSelected: (_) => _filterInvestments('expense'),
-                ),
-                SizedBox(width: 5),
-                FilterChip(
-                  label: Text('Other'),
-                  selected: _selectedFilter == 'other',
-                  onSelected: (_) => _filterInvestments('other'),
+                Divider(color: AppColors.cardBorder, height: 1),
+
+                // Investment List
+                Expanded(
+                  child: _filteredInvestments.isEmpty
+                      ? Center(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.account_balance_wallet_outlined, size: 60, color: AppColors.textMuted),
+                              SizedBox(height: 12),
+                              Text(
+                                'No investment records found',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                              SizedBox(height: 10),
+                              ElevatedButton.icon(
+                                onPressed: () {
+                                  Navigator.pushNamed(context, '/add_investment').then((_) => _loadInvestments());
+                                },
+                                icon: Icon(Icons.add_rounded),
+                                label: Text('Add Investment / Expense'),
+                              ),
+                            ],
+                          ),
+                        )
+                      : RefreshIndicator(
+                          onRefresh: _loadInvestments,
+                          color: AppColors.primary,
+                          child: ListView.builder(
+                            padding: EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                            itemCount: _filteredInvestments.length,
+                            itemBuilder: (context, index) {
+                              return _buildInvestmentCard(_filteredInvestments[index]);
+                            },
+                          ),
+                        ),
                 ),
               ],
             ),
+    );
+  }
+
+  Widget _buildSummaryCard(String label, String value, Color color, IconData icon) {
+    return Container(
+      padding: EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withOpacity(0.18)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: color, size: 18),
+              SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(fontSize: 11, color: AppColors.textSecondary, fontWeight: FontWeight.w600),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
           ),
-
-          SizedBox(height: 10),
-
-          // Investments List
-          Expanded(
-            child: _isLoading
-                ? Center(child: CircularProgressIndicator())
-                : _filteredInvestments.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.account_balance_wallet,
-                          size: 60,
-                          color: Colors.grey,
-                        ),
-                        SizedBox(height: 10),
-                        Text(
-                          _selectedFilter == 'all'
-                              ? 'No investments found'
-                              : 'No ${_selectedFilter} investments',
-                          style: TextStyle(fontSize: 18, color: Colors.grey),
-                        ),
-                        if (_selectedFilter != 'all')
-                          TextButton(
-                            onPressed: () => _filterInvestments('all'),
-                            child: Text('Show All'),
-                          ),
-                      ],
-                    ),
-                  )
-                : RefreshIndicator(
-                    onRefresh: _loadInvestments,
-                    child: ListView.builder(
-                      itemCount: _filteredInvestments.length,
-                      itemBuilder: (context, index) {
-                        return _buildInvestmentCard(
-                          _filteredInvestments[index],
-                        );
-                      },
-                    ),
-                  ),
+          SizedBox(height: 6),
+          Text(
+            value,
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
         ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () {
-          Navigator.pushNamed(context, '/add_investment');
-        },
-        child: Icon(Icons.add),
       ),
     );
   }
 
-  Widget _buildTypeSummary(String type, String label) {
-    double total = _investments
-        .where((inv) => inv.type == type)
-        .fold(0.0, (sum, inv) => sum + inv.amount);
-
-    return Column(
-      children: [
-        Container(
-          padding: EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: _getTypeColor(type).withOpacity(0.2),
-            borderRadius: BorderRadius.circular(8),
+  Widget _buildFilterPill(String label, String filterKey) {
+    final isSelected = _selectedFilter == filterKey;
+    return InkWell(
+      onTap: () => _filterInvestments(filterKey),
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        decoration: BoxDecoration(
+          color: isSelected ? AppColors.primary : AppColors.surfaceSubtle,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected ? AppColors.primary : AppColors.cardBorder,
           ),
-          child: Icon(_getTypeIcon(type), color: _getTypeColor(type), size: 20),
         ),
-        SizedBox(height: 5),
-        Text(label, style: TextStyle(fontSize: 12, color: Colors.grey)),
-        Text(
-          'Rs ${total.toStringAsFixed(0)}',
+        child: Text(
+          label,
           style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.bold,
-            color: _getTypeColor(type),
+            fontSize: 12,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+            color: isSelected ? Colors.white : AppColors.textSecondary,
           ),
         ),
-      ],
+      ),
+    );
+  }
+
+  Widget _buildInvestmentCard(Investment investment) {
+    final typeColor = _getTypeColor(investment.type);
+    final typeIcon = _getTypeIcon(investment.type);
+    final dateStr = "${investment.date.day}/${investment.date.month}/${investment.date.year}";
+
+    return Container(
+      margin: EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.cardBorder),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.02),
+            blurRadius: 4,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Padding(
+        padding: EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Container(
+              padding: EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: typeColor.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(typeIcon, color: typeColor, size: 20),
+            ),
+            SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          investment.description,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: typeColor.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          _formatType(investment.type),
+                          style: TextStyle(
+                            color: typeColor,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: 4),
+                  Text(
+                    'Date: $dateStr',
+                    style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(width: 12),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  'Rs ${investment.amount.toStringAsFixed(2)}',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                IconButton(
+                  icon: Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.danger),
+                  onPressed: () => _deleteInvestment(investment),
+                  padding: EdgeInsets.zero,
+                  constraints: BoxConstraints(),
+                  tooltip: 'Delete Entry',
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../models/product_model.dart';
 import '../database/product_repository.dart';
+import '../utils/constants.dart';
+import '../widgets/responsive_scaffold.dart';
 
 class InStocksScreen extends StatefulWidget {
   @override
@@ -26,26 +28,18 @@ class _InStocksScreenState extends State<InStocksScreen> {
     try {
       final allProducts = await _productRepo.getAllProducts();
 
-      // Filter products with stock > 0
-      final inStock = allProducts.where((product) {
-        return product.currentQuantity > 0;
-      }).toList();
+      final inStock = allProducts.where((product) => product.currentQuantity > 0).toList();
 
-      // Normal stock (within min-max range)
       final normalStock = inStock.where((product) {
         return product.currentQuantity >= product.minStockLevel &&
             product.currentQuantity <= product.maxStockLevel;
       }).toList();
 
-      // Over stock (above max level)
       final overStock = inStock.where((product) {
         return product.currentQuantity > product.maxStockLevel;
       }).toList();
 
-      // Sort by quantity (highest first)
-      normalStock.sort(
-        (a, b) => b.currentQuantity.compareTo(a.currentQuantity),
-      );
+      normalStock.sort((a, b) => b.currentQuantity.compareTo(a.currentQuantity));
       overStock.sort((a, b) => b.currentQuantity.compareTo(a.currentQuantity));
 
       setState(() {
@@ -60,407 +54,310 @@ class _InStocksScreenState extends State<InStocksScreen> {
     }
   }
 
-  void _searchProducts(String query) {
-    setState(() {
-      _searchQuery = query;
-    });
-  }
-
   List<Product> _getFilteredProducts(List<Product> products) {
     if (_searchQuery.isEmpty) return products;
-
     return products.where((product) {
       return product.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          (product.category?.toLowerCase() ?? '').contains(
-            _searchQuery.toLowerCase(),
-          );
+          (product.category?.toLowerCase() ?? '').contains(_searchQuery.toLowerCase());
     }).toList();
-  }
-
-  Color _getStockColor(Product product) {
-    if (product.currentQuantity > product.maxStockLevel) return Colors.orange;
-    if (product.currentQuantity >= product.minStockLevel) return Colors.green;
-    return Colors.red;
-  }
-
-  String _getStockStatus(Product product) {
-    if (product.currentQuantity > product.maxStockLevel) return 'OVER STOCK';
-    if (product.currentQuantity >= product.minStockLevel) return 'IN STOCK';
-    return 'LOW STOCK';
-  }
-
-  Widget _buildProductCard(Product product) {
-    return Card(
-      margin: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      child: ListTile(
-        leading: Container(
-          width: 50,
-          height: 50,
-          decoration: BoxDecoration(
-            color: _getStockColor(product).withOpacity(0.1),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Center(
-            child: Icon(
-              product.currentQuantity > product.maxStockLevel
-                  ? Icons.inventory_2
-                  : Icons.inventory,
-              color: _getStockColor(product),
-              size: 24,
-            ),
-          ),
-        ),
-        title: Text(
-          product.name,
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (product.category != null)
-              Text('Category: ${product.category!}'),
-            Text(
-              'Current: ${product.currentQuantity} | Min: ${product.minStockLevel} | Max: ${product.maxStockLevel}',
-            ),
-            Text(
-              'Buy: Rs ${product.buyingPrice.toStringAsFixed(2)} | Sell: Rs ${product.sellingPrice.toStringAsFixed(2)}',
-            ),
-          ],
-        ),
-        trailing: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: _getStockColor(product).withOpacity(0.1),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: _getStockColor(product)),
-              ),
-              child: Text(
-                _getStockStatus(product),
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
-                  color: _getStockColor(product),
-                ),
-              ),
-            ),
-            SizedBox(height: 4),
-            Text(
-              'Value: Rs ${(product.currentQuantity * product.buyingPrice).toStringAsFixed(2)}',
-              style: TextStyle(fontSize: 10, color: Colors.grey),
-            ),
-          ],
-        ),
-        onTap: () {
-          _showProductDetails(product);
-        },
-      ),
-    );
-  }
-
-  void _showProductDetails(Product product) {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(product.name),
-          content: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _buildDetailRow('Category', product.category ?? 'Not set'),
-                _buildDetailRow(
-                  'Current Stock',
-                  product.currentQuantity.toString(),
-                ),
-                _buildDetailRow(
-                  'Minimum Stock',
-                  product.minStockLevel.toString(),
-                ),
-                _buildDetailRow(
-                  'Maximum Stock',
-                  product.maxStockLevel.toString(),
-                ),
-                _buildDetailRow(
-                  'Stock Range',
-                  '${product.minStockLevel} - ${product.maxStockLevel}',
-                ),
-                _buildDetailRow(
-                  'Buying Price',
-                  'Rs ${product.buyingPrice.toStringAsFixed(2)}',
-                ),
-                _buildDetailRow(
-                  'Selling Price',
-                  'Rs ${product.sellingPrice.toStringAsFixed(2)}',
-                ),
-                _buildDetailRow(
-                  'Stock Value',
-                  'Rs ${(product.currentQuantity * product.buyingPrice).toStringAsFixed(2)}',
-                ),
-                _buildDetailRow(
-                  'Profit Margin',
-                  'Rs ${(product.sellingPrice - product.buyingPrice).toStringAsFixed(2)} per unit',
-                ),
-                SizedBox(height: 10),
-                Container(
-                  padding: EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: _getStockColor(product).withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Column(
-                    children: [
-                      Text(
-                        _getStockStatus(product),
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: _getStockColor(product),
-                        ),
-                      ),
-                      SizedBox(height: 8),
-                      if (product.currentQuantity > product.maxStockLevel)
-                        Text(
-                          'Stock is above maximum level. Consider slowing down restocking.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 12),
-                        )
-                      else if (product.currentQuantity >= product.minStockLevel)
-                        Text(
-                          'Stock is at optimal level.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 12),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text('Close'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildDetailRow(String label, String value) {
-    return Padding(
-      padding: EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          Container(
-            width: 120,
-            child: Text(
-              '$label:',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-          ),
-          SizedBox(width: 10),
-          Expanded(child: Text(value)),
-        ],
-      ),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final totalInStock = _inStockProducts.length;
     final filteredNormal = _getFilteredProducts(_normalStockProducts);
     final filteredOver = _getFilteredProducts(_overStockProducts);
+    final totalValue = _inStockProducts.fold<double>(
+      0,
+      (sum, item) => sum + (item.currentQuantity * item.buyingPrice),
+    );
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('In Stocks ($totalInStock)'),
-        backgroundColor: Colors.green,
-        foregroundColor: Colors.white,
-        actions: [
-          IconButton(
-            icon: Icon(Icons.refresh),
-            onPressed: _loadInStockProducts,
-          ),
-        ],
+    return ResponsiveScaffold(
+      title: 'Active In-Stock Inventory',
+      currentRoute: '/in_stocks',
+      actions: [
+        IconButton(
+          icon: Icon(Icons.refresh_rounded),
+          tooltip: 'Refresh',
+          onPressed: _loadInStockProducts,
+        ),
+        SizedBox(width: 8),
+      ],
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () {
+          Navigator.pushNamed(context, '/add_product').then((_) => _loadInStockProducts());
+        },
+        icon: Icon(Icons.add_rounded),
+        label: Text('Add Stock'),
+        backgroundColor: AppColors.primary,
       ),
-      body: Column(
-        children: [
-          // Search Bar
-          Padding(
-            padding: EdgeInsets.all(10),
-            child: TextField(
-              onChanged: _searchProducts,
-              decoration: InputDecoration(
-                hintText: 'Search in-stock products...',
-                prefixIcon: Icon(Icons.search),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                filled: true,
-                fillColor: Colors.grey[50],
-                suffixIcon: _searchQuery.isNotEmpty
-                    ? IconButton(
-                        icon: Icon(Icons.clear),
-                        onPressed: () => _searchProducts(''),
-                      )
-                    : null,
-              ),
-            ),
-          ),
-
-          // Summary Cards
-          Padding(
-            padding: EdgeInsets.all(10),
-            child: Row(
+      body: _isLoading
+          ? Center(child: CircularProgressIndicator(color: AppColors.primary))
+          : Column(
               children: [
-                Expanded(
-                  child: _buildSummaryCard(
-                    'Total In Stock',
-                    totalInStock.toString(),
-                    Colors.green,
-                    Icons.inventory,
+                Container(
+                  color: Colors.white,
+                  padding: EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildSummaryBox(
+                              'Total In Stock',
+                              '${_inStockProducts.length}',
+                              AppColors.primary,
+                              Icons.inventory_2_rounded,
+                            ),
+                          ),
+                          SizedBox(width: 10),
+                          Expanded(
+                            child: _buildSummaryBox(
+                              'Normal Stock',
+                              '${_normalStockProducts.length}',
+                              AppColors.success,
+                              Icons.check_circle_rounded,
+                            ),
+                          ),
+                          SizedBox(width: 10),
+                          Expanded(
+                            child: _buildSummaryBox(
+                              'Over Stock',
+                              '${_overStockProducts.length}',
+                              AppColors.warning,
+                              Icons.warning_rounded,
+                            ),
+                          ),
+                          SizedBox(width: 10),
+                          Expanded(
+                            child: _buildSummaryBox(
+                              'Inventory Value',
+                              'Rs ${totalValue.toStringAsFixed(0)}',
+                              Color(0xFF0284C7),
+                              Icons.account_balance_wallet_rounded,
+                            ),
+                          ),
+                        ],
+                      ),
+                      SizedBox(height: 14),
+                      TextField(
+                        onChanged: (val) => setState(() => _searchQuery = val),
+                        decoration: InputDecoration(
+                          hintText: 'Search active stock by product name or category...',
+                          prefixIcon: Icon(Icons.search_rounded),
+                          contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                SizedBox(width: 10),
+
+                Divider(color: AppColors.cardBorder, height: 1),
+
                 Expanded(
-                  child: _buildSummaryCard(
-                    'Normal Stock',
-                    _normalStockProducts.length.toString(),
-                    Colors.blue,
-                    Icons.check_circle,
-                  ),
-                ),
-                SizedBox(width: 10),
-                Expanded(
-                  child: _buildSummaryCard(
-                    'Over Stock',
-                    _overStockProducts.length.toString(),
-                    Colors.orange,
-                    Icons.warning,
-                  ),
+                  child: _inStockProducts.isEmpty
+                      ? Center(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.inventory_2_outlined, size: 60, color: AppColors.textMuted),
+                              SizedBox(height: 12),
+                              Text(
+                                'No In-Stock Products',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                              SizedBox(height: 6),
+                              Text(
+                                'All products have 0 quantity or none have been added yet.',
+                                style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                              ),
+                            ],
+                          ),
+                        )
+                      : RefreshIndicator(
+                          onRefresh: _loadInStockProducts,
+                          color: AppColors.primary,
+                          child: ListView(
+                            padding: EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                            children: [
+                              if (filteredNormal.isNotEmpty) ...[
+                                Row(
+                                  children: [
+                                    Icon(Icons.check_circle_rounded, color: AppColors.success, size: 18),
+                                    SizedBox(width: 8),
+                                    Text(
+                                      'Optimal & Normal Stock (${filteredNormal.length})',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.bold,
+                                        color: AppColors.textPrimary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                SizedBox(height: 8),
+                                ...filteredNormal.map((p) => _buildInStockProductCard(p, false)),
+                                SizedBox(height: 18),
+                              ],
+
+                              if (filteredOver.isNotEmpty) ...[
+                                Row(
+                                  children: [
+                                    Icon(Icons.warning_amber_rounded, color: AppColors.warning, size: 18),
+                                    SizedBox(width: 8),
+                                    Text(
+                                      'Over Stock Notice (${filteredOver.length})',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.bold,
+                                        color: Color(0xFFB45309),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                SizedBox(height: 8),
+                                ...filteredOver.map((p) => _buildInStockProductCard(p, true)),
+                              ],
+                            ],
+                          ),
+                        ),
                 ),
               ],
             ),
+    );
+  }
+
+  Widget _buildSummaryBox(String label, String value, Color color, IconData icon) {
+    return Container(
+      padding: EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withOpacity(0.18)),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, color: color, size: 18),
+          SizedBox(height: 4),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
-
-          // Products List
-          Expanded(
-            child: _isLoading
-                ? Center(child: CircularProgressIndicator())
-                : totalInStock == 0
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.inventory_2, size: 80, color: Colors.grey),
-                        SizedBox(height: 20),
-                        Text(
-                          'No Products in Stock',
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.grey,
-                          ),
-                        ),
-                        SizedBox(height: 10),
-                        Text('Add products to see them here.'),
-                      ],
-                    ),
-                  )
-                : RefreshIndicator(
-                    onRefresh: _loadInStockProducts,
-                    child: ListView(
-                      children: [
-                        // Normal Stock Section
-                        if (filteredNormal.isNotEmpty)
-                          ExpansionTile(
-                            title: Text(
-                              'Normal Stock (${filteredNormal.length})',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: Colors.green,
-                              ),
-                            ),
-                            leading: Icon(
-                              Icons.check_circle,
-                              color: Colors.green,
-                            ),
-                            initiallyExpanded: true,
-                            children: [
-                              ...filteredNormal.map((product) {
-                                return _buildProductCard(product);
-                              }).toList(),
-                            ],
-                          ),
-
-                        // Over Stock Section
-                        if (filteredOver.isNotEmpty)
-                          ExpansionTile(
-                            title: Text(
-                              'Over Stock (${filteredOver.length})',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: Colors.orange,
-                              ),
-                            ),
-                            leading: Icon(Icons.warning, color: Colors.orange),
-                            children: [
-                              ...filteredOver.map((product) {
-                                return _buildProductCard(product);
-                              }).toList(),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
+          Text(
+            label,
+            style: TextStyle(fontSize: 10, color: AppColors.textSecondary),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
         ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () {
-          Navigator.pushNamed(context, '/add_product');
-        },
-        child: Icon(Icons.add),
-        backgroundColor: Colors.green,
       ),
     );
   }
 
-  Widget _buildSummaryCard(
-    String title,
-    String value,
-    Color color,
-    IconData icon,
-  ) {
-    return Card(
-      elevation: 3,
+  Widget _buildInStockProductCard(Product product, bool isOverStock) {
+    final statusColor = isOverStock ? AppColors.warning : AppColors.success;
+    final statusText = isOverStock ? 'OVER STOCK' : 'IN STOCK';
+    final totalVal = product.currentQuantity * product.buyingPrice;
+
+    return Container(
+      margin: EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.cardBorder),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.02),
+            blurRadius: 4,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
       child: Padding(
-        padding: EdgeInsets.all(12),
-        child: Column(
+        padding: EdgeInsets.all(14),
+        child: Row(
           children: [
             Container(
-              padding: EdgeInsets.all(8),
+              padding: EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: color.withOpacity(0.1),
-                shape: BoxShape.circle,
+                color: statusColor.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(10),
               ),
-              child: Icon(icon, color: color, size: 20),
-            ),
-            SizedBox(height: 8),
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-                color: color,
+              child: Icon(
+                isOverStock ? Icons.inventory_2_rounded : Icons.check_circle_outline_rounded,
+                color: statusColor,
+                size: 20,
               ),
             ),
-            Text(title, style: TextStyle(fontSize: 12, color: Colors.grey)),
+            SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          product.name,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: statusColor.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          statusText,
+                          style: TextStyle(
+                            color: statusColor,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: 4),
+                  Text(
+                    'Available: ${product.currentQuantity} units • Min: ${product.minStockLevel} | Max: ${product.maxStockLevel}',
+                    style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    'Sell: Rs ${product.sellingPrice.toStringAsFixed(2)} • Buy: Rs ${product.buyingPrice.toStringAsFixed(2)} • Value: Rs ${totalVal.toStringAsFixed(2)}',
+                    style: TextStyle(fontSize: 11, color: AppColors.textMuted),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(width: 10),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pushNamed(context, '/add_sale');
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                textStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+              ),
+              child: Text('Sell (POS)'),
+            ),
           ],
         ),
       ),

@@ -46,8 +46,9 @@ class SaleRepository {
       'SELECT SUM(profit) as total FROM sales',
     );
 
-    double profit = result.first['total']?.toDouble() ?? 0.0;
-    print("💰 Total Profit from Database: Rs $profit");
+    double profit = (result.isNotEmpty && result.first['total'] != null)
+        ? (result.first['total'] as num).toDouble()
+        : 0.0;
     return profit;
   }
 
@@ -67,8 +68,12 @@ class SaleRepository {
 
     Map<String, double> productProfits = {};
     for (var row in result) {
-      productProfits[row['product_name']] =
-          row['total_profit']?.toDouble() ?? 0;
+      if (row['product_name'] != null) {
+        productProfits[row['product_name'].toString()] =
+            row['total_profit'] != null
+                ? (row['total_profit'] as num).toDouble()
+                : 0.0;
+      }
     }
 
     return productProfits;
@@ -117,7 +122,9 @@ class SaleRepository {
       'SELECT SUM(total_amount) as total FROM sales',
     );
 
-    return result.first['total']?.toDouble() ?? 0.0;
+    return (result.isNotEmpty && result.first['total'] != null)
+        ? (result.first['total'] as num).toDouble()
+        : 0.0;
   }
 
   // Get monthly total sales
@@ -133,7 +140,9 @@ class SaleRepository {
       [year.toString(), month.toString().padLeft(2, '0')],
     );
 
-    return result.first['total']?.toDouble() ?? 0.0;
+    return (result.isNotEmpty && result.first['total'] != null)
+        ? (result.first['total'] as num).toDouble()
+        : 0.0;
   }
 
   // Get today's sales
