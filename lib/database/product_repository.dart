@@ -37,6 +37,23 @@ class ProductRepository {
     return null;
   }
 
+  // Find product by Barcode or SKU for fast POS scanning
+  Future<Product?> getProductByBarcodeOrSku(String code) async {
+    if (code.trim().isEmpty) return null;
+    Database db = await dbHelper.database;
+    final trimmed = code.trim();
+    List<Map<String, dynamic>> maps = await db.query(
+      'products',
+      where: 'barcode = ? OR sku = ?',
+      whereArgs: [trimmed, trimmed],
+      limit: 1,
+    );
+    if (maps.isNotEmpty) {
+      return Product.fromMap(maps.first);
+    }
+    return null;
+  }
+
   // Update product
   Future<int> updateProduct(Product product) async {
     Database db = await dbHelper.database;
@@ -81,21 +98,57 @@ class ProductRepository {
     );
   }
 
-  // Search products
+  // Adjust stock quantity (add or subtract)
+  Future<void> adjustStock(int productId, int delta) async {
+    Database db = await dbHelper.database;
+    await db.rawUpdate(
+      '''
+      UPDATE products 
+      SET current_quantity = MAX(0, current_quantity + ?), updated_at = ?
+      WHERE id = ?
+    ''',
+      [delta, DateTime.now().toIso8601String(), productId],
+    );
+  }
+
+  // Search products across name, sku, barcode, category, brand
   Future<List<Product>> searchProducts(String query) async {
     Database db = await dbHelper.database;
+    final term = '%$query%';
     List<Map<String, dynamic>> maps = await db.rawQuery(
       '''
       SELECT * FROM products 
-      WHERE name LIKE ? OR description LIKE ? OR category LIKE ?
+      WHERE name LIKE ? OR sku LIKE ? OR barcode LIKE ? OR category LIKE ? OR brand LIKE ? OR description LIKE ?
       ORDER BY name ASC
     ''',
-      ['%$query%', '%$query%', '%$query%'],
+      [term, term, term, term, term, term],
     );
 
     return List.generate(maps.length, (i) {
       return Product.fromMap(maps[i]);
     });
+  }
+
+  // Get distinct categories
+  Future<List<String>> getCategories() async {
+    Database db = await dbHelper.database;
+    final List<Map<String, dynamic>> maps = await db.rawQuery('''
+      SELECT DISTINCT category FROM products 
+      WHERE category IS NOT NULL AND TRIM(category) != ''
+      ORDER BY category ASC
+    ''');
+    return maps.map((m) => m['category'] as String).toList();
+  }
+
+  // Get distinct brands
+  Future<List<String>> getBrands() async {
+    Database db = await dbHelper.database;
+    final List<Map<String, dynamic>> maps = await db.rawQuery('''
+      SELECT DISTINCT brand FROM products 
+      WHERE brand IS NOT NULL AND TRIM(brand) != ''
+      ORDER BY brand ASC
+    ''');
+    return maps.map((m) => m['brand'] as String).toList();
   }
 
   // Get total products count
@@ -107,7 +160,7 @@ class ProductRepository {
         0;
   }
 
-  // Get total stock value
+  // Get total inventory cost value
   Future<double> getTotalStockValue() async {
     Database db = await dbHelper.database;
     List<Map<String, dynamic>> result = await db.rawQuery('''
@@ -115,6 +168,17 @@ class ProductRepository {
       FROM products
     ''');
 
-    return result.first['total_value']?.toDouble() ?? 0.0;
+    return (result.first['total_value'] as num?)?.toDouble() ?? 0.0;
+  }
+
+  // Get total inventory retail/sale value
+  Future<double> getTotalRetailValue() async {
+    Database db = await dbHelper.database;
+    List<Map<String, dynamic>> result = await db.rawQuery('''
+      SELECT SUM(current_quantity * selling_price) as total_value 
+      FROM products
+    ''');
+
+    return (result.first['total_value'] as num?)?.toDouble() ?? 0.0;
   }
 }

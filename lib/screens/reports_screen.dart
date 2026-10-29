@@ -1,8 +1,16 @@
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+import '../models/sale_model.dart';
 import '../database/product_repository.dart';
 import '../database/investment_repository.dart';
 import '../database/sale_repository.dart';
-import 'package:intl/intl.dart';
+import '../services/shop_profile_service.dart';
 import '../utils/constants.dart';
 import '../widgets/responsive_scaffold.dart';
 
@@ -16,17 +24,23 @@ class _ReportsScreenState extends State<ReportsScreen> {
   final InvestmentRepository _investmentRepo = InvestmentRepository();
   final SaleRepository _saleRepo = SaleRepository();
 
-  // Report Data
-  Map<String, dynamic> _monthlyReport = {};
-  Map<String, dynamic> _stockReport = {};
-  Map<String, dynamic> _investmentReport = {};
-  Map<String, dynamic> _salesReport = {};
-  Map<String, dynamic> _profitReport = {};
-  List<Map<String, dynamic>> _customerReport = [];
-  Map<String, double> _productProfitReport = {};
+  String _timeRange = 'monthly'; // 'daily', 'weekly', 'monthly', 'all'
+  DateTime _selectedDate = DateTime.now();
+
+  List<Sale> _filteredSales = [];
+  double _totalRevenue = 0.0;
+  double _totalCost = 0.0;
+  double _grossProfit = 0.0;
+  double _totalExpenses = 0.0;
+  double _netProfit = 0.0;
+  int _totalOrders = 0;
+  int _totalUnitsSold = 0;
+  double _inventoryCostValue = 0.0;
+  double _inventoryRetailValue = 0.0;
+  int _totalProductsCount = 0;
+  int _lowStockCount = 0;
 
   bool _isLoading = true;
-  DateTime _selectedMonth = DateTime.now();
 
   @override
   void initState() {
@@ -38,26 +52,70 @@ class _ReportsScreenState extends State<ReportsScreen> {
     setState(() => _isLoading = true);
 
     try {
-      // Load all reports in parallel
-      final month = _selectedMonth.month;
-      final year = _selectedMonth.year;
+      final allSales = await _saleRepo.getAllSales();
+      final allExpenses = await _investmentRepo.getAllInvestments();
+      final inventoryCost = await _productRepo.getTotalStockValue();
+      final inventoryRetail = await _productRepo.getTotalRetailValue();
+      final products = await _productRepo.getAllProducts();
+      final lowStock = await _productRepo.getLowStockProducts();
 
-      final monthlyData = await _getMonthlyReport(year, month);
-      final stockData = await _getStockReport();
-      final investmentData = await _getInvestmentReport(year, month);
-      final salesData = await _getSalesReport(year, month);
-      final profitData = await _getProfitReport(year, month);
-      final customerData = await _saleRepo.getCustomerWiseSales();
-      final productProfitData = await _saleRepo.getProductWiseProfit();
+      // Filter sales and expenses by selected time range
+      final now = _selectedDate;
+      List<Sale> periodSales = [];
+      double periodExpenses = 0.0;
+
+      if (_timeRange == 'daily') {
+        final dateStr = DateFormat('yyyy-MM-dd').format(now);
+        periodSales = allSales.where((s) => s.isReturned == 0 && DateFormat('yyyy-MM-dd').format(s.saleDate) == dateStr).toList();
+        for (var exp in allExpenses) {
+          if (DateFormat('yyyy-MM-dd').format(exp.date) == dateStr) {
+            periodExpenses += exp.amount;
+          }
+        }
+      } else if (_timeRange == 'weekly') {
+        final start = now.subtract(Duration(days: 7));
+        periodSales = allSales.where((s) => s.isReturned == 0 && s.saleDate.isAfter(start)).toList();
+        for (var exp in allExpenses) {
+          if (exp.date.isAfter(start)) periodExpenses += exp.amount;
+        }
+      } else if (_timeRange == 'monthly') {
+        periodSales = allSales.where((s) => s.isReturned == 0 && s.saleDate.year == now.year && s.saleDate.month == now.month).toList();
+        for (var exp in allExpenses) {
+          if (exp.date.year == now.year && exp.date.month == now.month) {
+            periodExpenses += exp.amount;
+          }
+        }
+      } else {
+        periodSales = allSales.where((s) => s.isReturned == 0).toList();
+        periodExpenses = await _investmentRepo.getTotalInvestment();
+      }
+
+      double revenue = 0.0;
+      double cost = 0.0;
+      int units = 0;
+
+      for (var s in periodSales) {
+        revenue += s.totalAmount;
+        cost += (s.buyingPrice * s.quantity);
+        units += s.quantity;
+      }
+
+      final grossProfit = revenue - cost;
+      final netProfit = grossProfit - periodExpenses;
 
       setState(() {
-        _monthlyReport = monthlyData;
-        _stockReport = stockData;
-        _investmentReport = investmentData;
-        _salesReport = salesData;
-        _profitReport = profitData;
-        _customerReport = customerData;
-        _productProfitReport = productProfitData;
+        _filteredSales = periodSales;
+        _totalRevenue = revenue;
+        _totalCost = cost;
+        _grossProfit = grossProfit;
+        _totalExpenses = periodExpenses;
+        _netProfit = netProfit;
+        _totalOrders = periodSales.length;
+        _totalUnitsSold = units;
+        _inventoryCostValue = inventoryCost;
+        _inventoryRetailValue = inventoryRetail;
+        _totalProductsCount = products.length;
+        _lowStockCount = lowStock.length;
         _isLoading = false;
       });
     } catch (e) {
@@ -66,778 +124,446 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }
   }
 
-  Future<Map<String, dynamic>> _getMonthlyReport(int year, int month) async {
-    final monthlySales = await _saleRepo.getMonthlyTotalSales(year, month);
-    final monthlyInvestment = await _investmentRepo.getMonthlyInvestment(
-      year,
-      month,
-    );
+  Future<void> _exportToCsv() async {
+    try {
+      final buffer = StringBuffer();
+      buffer.writeln('INVENTORY & SALES EXECUTIVE REPORT');
+      buffer.writeln('Shop Name,"${ShopProfileService().shopName}"');
+      buffer.writeln('Report Type,"${_timeRange.toUpperCase()} REPORT"');
+      buffer.writeln('Generated On,"${DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now())}"');
+      buffer.writeln('');
+      buffer.writeln('FINANCIAL SUMMARY');
+      buffer.writeln('Metric,Amount (PKR)');
+      buffer.writeln('Gross Revenue,"${_totalRevenue.toStringAsFixed(2)}"');
+      buffer.writeln('Cost of Goods Sold (COGS),"${_totalCost.toStringAsFixed(2)}"');
+      buffer.writeln('Gross Profit,"${_grossProfit.toStringAsFixed(2)}"');
+      buffer.writeln('Operating Expenses,"${_totalExpenses.toStringAsFixed(2)}"');
+      buffer.writeln('Net Estimated Profit,"${_netProfit.toStringAsFixed(2)}"');
+      buffer.writeln('Total Orders Placed,"$_totalOrders"');
+      buffer.writeln('Total Units Sold,"$_totalUnitsSold"');
+      buffer.writeln('Current Inventory Cost Value,"${_inventoryCostValue.toStringAsFixed(2)}"');
+      buffer.writeln('Current Inventory Retail Value,"${_inventoryRetailValue.toStringAsFixed(2)}"');
+      buffer.writeln('');
+      buffer.writeln('DETAILED SALES TRANSACTIONS');
+      buffer.writeln('Invoice No,Date,Customer Name,Product/Items,Quantity,Total Amount,Discount,Paid,Due,Profit,Payment Method');
 
-    double totalSales = monthlySales;
-    double totalInvestment = monthlyInvestment['total'] ?? 0;
-    double profit = totalSales - totalInvestment;
+      for (var s in _filteredSales) {
+        final inv = s.invoiceNo ?? 'INV-${s.id}';
+        final date = DateFormat('yyyy-MM-dd HH:mm').format(s.saleDate);
+        final cust = s.customerName ?? 'Walk-in';
+        final prod = s.productName.replaceAll('"', '""');
+        buffer.writeln('"$inv","$date","$cust","$prod",${s.quantity},${s.totalAmount},${s.discount},${s.paidAmount},${s.dueAmount},${s.profit},"${s.paymentMethod}"');
+      }
 
-    return {
-      'sales': totalSales,
-      'investment': totalInvestment,
-      'profit': profit,
-      'month': '$month/$year',
-    };
-  }
+      final dir = await getApplicationDocumentsDirectory();
+      final fileName = 'SalesReport_${_timeRange}_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.csv';
+      final file = File('${dir.path}/$fileName');
+      await file.writeAsString(buffer.toString());
 
-  Future<Map<String, dynamic>> _getStockReport() async {
-    final products = await _productRepo.getAllProducts();
-    final totalValue = await _productRepo.getTotalStockValue();
-
-    int outOfStock = products.where((p) => p.currentQuantity == 0).length;
-    int lowStock = products
-        .where(
-          (p) => p.currentQuantity < p.minStockLevel && p.currentQuantity > 0,
-        )
-        .length;
-    int normalStock = products
-        .where(
-          (p) =>
-              p.currentQuantity >= p.minStockLevel &&
-              p.currentQuantity <= p.maxStockLevel,
-        )
-        .length;
-    int overStock = products
-        .where((p) => p.currentQuantity > p.maxStockLevel)
-        .length;
-
-    return {
-      'total_products': products.length,
-      'total_value': totalValue,
-      'out_of_stock': outOfStock,
-      'low_stock': lowStock,
-      'normal_stock': normalStock,
-      'over_stock': overStock,
-    };
-  }
-
-  Future<Map<String, dynamic>> _getInvestmentReport(int year, int month) async {
-    final allInvestments = await _investmentRepo.getAllInvestments();
-    final monthlyData = await _investmentRepo.getMonthlyInvestment(year, month);
-
-    // Latest investments
-    List<Map<String, dynamic>> latestInvestments = [];
-    int count = 0;
-    for (var inv in allInvestments.take(5)) {
-      latestInvestments.add({
-        'description': inv.description,
-        'amount': inv.amount,
-        'date': inv.formattedDate,
-        'type': inv.typeText,
-      });
-      count++;
-    }
-
-    return {
-      'total': monthlyData['total'] ?? 0,
-      'type_wise': monthlyData['type_wise'] ?? {},
-      'latest': latestInvestments,
-      'count': count,
-    };
-  }
-
-  Future<Map<String, dynamic>> _getSalesReport(int year, int month) async {
-    final monthlySales = await _saleRepo.getMonthlySales(year, month);
-
-    double totalSales = 0;
-    int totalItems = 0;
-    double totalProfit = 0;
-
-    for (var sale in monthlySales) {
-      totalSales += sale.totalAmount;
-      totalItems += sale.quantity;
-      totalProfit += sale.profit;
-    }
-
-    return {
-      'total_sales': totalSales,
-      'total_items': totalItems,
-      'total_profit': totalProfit,
-      'average_sale': monthlySales.isNotEmpty
-          ? totalSales / monthlySales.length
-          : 0,
-      'transaction_count': monthlySales.length,
-    };
-  }
-
-  Future<Map<String, dynamic>> _getProfitReport(int year, int month) async {
-    final salesSummary = await _saleRepo.getSalesSummary();
-
-    return {
-      'total_profit': salesSummary['total_profit'] ?? 0,
-      'avg_profit': salesSummary['avg_profit'] ?? 0,
-      'total_sales': salesSummary['total_sales'] ?? 0,
-      'total_items': salesSummary['total_items'] ?? 0,
-      'total_revenue': salesSummary['total_revenue'] ?? 0,
-    };
-  }
-
-  Widget _buildReportCard(String title, Widget content) {
-    return Card(
-      elevation: 3,
-      margin: EdgeInsets.all(10),
-      child: Padding(
-        padding: EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            SizedBox(height: 10),
-            content,
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMonthlyReportCard() {
-    return _buildReportCard(
-      'Monthly Report (${_monthlyReport['month'] ?? ''})',
-      Column(
-        children: [
-          _buildStatRow(
-            'Total Sales',
-            'Rs ${(_monthlyReport['sales'] ?? 0).toStringAsFixed(2)}',
-            Colors.green,
-          ),
-          _buildStatRow(
-            'Total Investment',
-            'Rs ${(_monthlyReport['investment'] ?? 0).toStringAsFixed(2)}',
-            Colors.blue,
-          ),
-          _buildStatRow(
-            'Net Profit',
-            'Rs ${(_monthlyReport['profit'] ?? 0).toStringAsFixed(2)}',
-            (_monthlyReport['profit'] ?? 0) >= 0 ? Colors.green : Colors.red,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStockReportCard() {
-    return _buildReportCard(
-      'Stock Report',
-      Column(
-        children: [
-          _buildStatRow(
-            'Total Products',
-            '${_stockReport['total_products'] ?? 0}',
-            Colors.blue,
-          ),
-          _buildStatRow(
-            'Stock Value',
-            'Rs ${(_stockReport['total_value'] ?? 0).toStringAsFixed(2)}',
-            Colors.green,
-          ),
-          SizedBox(height: 10),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
             children: [
-              _buildMiniStat(
-                'Out of Stock',
-                '${_stockReport['out_of_stock'] ?? 0}',
-                Colors.black,
-              ),
-              _buildMiniStat(
-                'Low Stock',
-                '${_stockReport['low_stock'] ?? 0}',
-                Colors.red,
-              ),
-              _buildMiniStat(
-                'Normal',
-                '${_stockReport['normal_stock'] ?? 0}',
-                Colors.green,
-              ),
-              _buildMiniStat(
-                'Over Stock',
-                '${_stockReport['over_stock'] ?? 0}',
-                Colors.orange,
-              ),
+              Icon(Icons.check_circle_rounded, color: AppColors.success),
+              SizedBox(width: 8),
+              Text('Excel / CSV Exported!'),
             ],
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildInvestmentReportCard() {
-    Map<String, double> typeWise = Map<String, double>.from(
-      _investmentReport['type_wise'] ?? {},
-    );
-
-    return _buildReportCard(
-      'Investment Report',
-      Column(
-        children: [
-          _buildStatRow(
-            'Total Investment',
-            'Rs ${(_investmentReport['total'] ?? 0).toStringAsFixed(2)}',
-            Colors.blue,
-          ),
-
-          if (typeWise.isNotEmpty) ...[
-            SizedBox(height: 10),
-            ...typeWise.entries.map((entry) {
-              return _buildStatRow(
-                entry.key == 'product_purchase'
-                    ? 'Product Purchase'
-                    : entry.key == 'expense'
-                    ? 'Expenses'
-                    : 'Other',
-                'Rs ${entry.value.toStringAsFixed(2)}',
-                Colors.grey,
-                isSmall: true,
-              );
-            }).toList(),
-          ],
-
-          SizedBox(height: 10),
-          Text(
-            'Latest Investments',
-            style: TextStyle(fontWeight: FontWeight.bold),
-          ),
-
-          if ((_investmentReport['latest'] as List).isNotEmpty) ...[
-            SizedBox(height: 5),
-            ...(_investmentReport['latest'] as List<Map<String, dynamic>>).map((
-              inv,
-            ) {
-              return ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.circle, size: 8, color: Colors.blue),
-                title: Text(inv['description'], style: TextStyle(fontSize: 12)),
-                trailing: Text(
-                  'Rs ${inv['amount'].toStringAsFixed(2)}',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                ),
-              );
-            }).toList(),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSalesReportCard() {
-    return _buildReportCard(
-      'Sales Report',
-      Column(
-        children: [
-          _buildStatRow(
-            'Total Sales',
-            'Rs ${(_salesReport['total_sales'] ?? 0).toStringAsFixed(2)}',
-            Colors.green,
-          ),
-          _buildStatRow(
-            'Items Sold',
-            '${_salesReport['total_items'] ?? 0}',
-            Colors.blue,
-          ),
-          _buildStatRow(
-            'Total Profit',
-            'Rs ${(_salesReport['total_profit'] ?? 0).toStringAsFixed(2)}',
-            (_salesReport['total_profit'] ?? 0) >= 0
-                ? Colors.green
-                : Colors.red,
-          ),
-          _buildStatRow(
-            'Transactions',
-            '${_salesReport['transaction_count'] ?? 0}',
-            Colors.purple,
-          ),
-          _buildStatRow(
-            'Average Sale',
-            'Rs ${(_salesReport['average_sale'] ?? 0).toStringAsFixed(2)}',
-            Colors.orange,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildProfitAnalysisCard() {
-    return _buildReportCard(
-      'Profit Analysis',
-      Column(
-        children: [
-          _buildStatRow(
-            'Total Profit',
-            'Rs ${(_profitReport['total_profit'] ?? 0).toStringAsFixed(2)}',
-            (_profitReport['total_profit'] ?? 0) >= 0
-                ? Colors.green
-                : Colors.red,
-          ),
-          _buildStatRow(
-            'Average Profit',
-            'Rs ${(_profitReport['avg_profit'] ?? 0).toStringAsFixed(2)}',
-            Colors.orange,
-          ),
-          _buildStatRow(
-            'Total Revenue',
-            'Rs ${(_profitReport['total_revenue'] ?? 0).toStringAsFixed(2)}',
-            Colors.green,
-          ),
-          _buildStatRow(
-            'Total Transactions',
-            '${_profitReport['total_sales'] ?? 0}',
-            Colors.blue,
-          ),
-          _buildStatRow(
-            'Items Sold',
-            '${_profitReport['total_items'] ?? 0}',
-            Colors.purple,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildProductProfitCard() {
-    return _buildReportCard(
-      'Product-wise Profit',
-      _productProfitReport.isEmpty
-          ? Text('No product profit data available')
-          : Column(
-              children: [
-                for (
-                  var i = 0;
-                  i <
-                      (_productProfitReport.length > 5
-                          ? 5
-                          : _productProfitReport.length);
-                  i++
-                )
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: CircleAvatar(
-                      backgroundColor: Colors.green.withOpacity(0.1),
-                      child: Icon(
-                        Icons.shopping_bag,
-                        size: 14,
-                        color: Colors.green,
-                      ),
-                    ),
-                    title: Text(
-                      _productProfitReport.keys.toList()[i],
-                      style: TextStyle(fontSize: 12),
-                    ),
-                    trailing: Text(
-                      'Rs ${_productProfitReport.values.toList()[i].toStringAsFixed(2)}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: _productProfitReport.values.toList()[i] >= 0
-                            ? Colors.green
-                            : Colors.red,
-                      ),
-                    ),
-                  ),
-                if (_productProfitReport.length > 5)
-                  TextButton(
-                    onPressed: () {
-                      _showAllProductProfits();
-                    },
-                    child: Text(
-                      'View All ${_productProfitReport.length} Products',
-                    ),
-                  ),
-              ],
-            ),
-    );
-  }
-
-  Widget _buildCustomerAnalysisCard() {
-    return _buildReportCard(
-      'Customer Analysis',
-      _customerReport.isEmpty
-          ? Text('No customer data available')
-          : Column(
-              children: [
-                for (
-                  var i = 0;
-                  i < (_customerReport.length > 5 ? 5 : _customerReport.length);
-                  i++
-                )
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: CircleAvatar(
-                      backgroundColor: Colors.blue.withOpacity(0.1),
-                      child: Text(
-                        _customerReport[i]['customer_name']
-                            .toString()
-                            .substring(0, 1),
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    ),
-                    title: Text(
-                      _customerReport[i]['customer_name'].toString(),
-                      style: TextStyle(fontSize: 12),
-                    ),
-                    subtitle: Text(
-                      '${_customerReport[i]['total_purchases']} purchases',
-                      style: TextStyle(fontSize: 10),
-                    ),
-                    trailing: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(
-                          'Rs ${(_customerReport[i]['total_spent']?.toDouble() ?? 0).toStringAsFixed(2)}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.green,
-                          ),
-                        ),
-                        Text(
-                          'Profit: Rs ${(_customerReport[i]['total_profit']?.toDouble() ?? 0).toStringAsFixed(2)}',
-                          style: TextStyle(fontSize: 10, color: Colors.grey),
-                        ),
-                      ],
-                    ),
-                  ),
-                if (_customerReport.length > 5)
-                  TextButton(
-                    onPressed: () {
-                      _showAllCustomers();
-                    },
-                    child: Text('View All ${_customerReport.length} Customers'),
-                  ),
-              ],
-            ),
-    );
-  }
-
-  Widget _buildStatRow(
-    String label,
-    String value,
-    Color color, {
-    bool isSmall = false,
-  }) {
-    return Padding(
-      padding: EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: isSmall ? 12 : 14,
-                color: Colors.grey[600],
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Your CSV report has been saved successfully:'),
+              SizedBox(height: 8),
+              Container(
+                padding: EdgeInsets.all(10),
+                decoration: BoxDecoration(color: AppColors.surfaceSubtle, borderRadius: BorderRadius.circular(8)),
+                child: SelectableText(file.path, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: AppColors.primary)),
               ),
-            ),
-          ),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: isSmall ? 12 : 14,
-              fontWeight: FontWeight.bold,
-              color: color,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMiniStat(String label, String value, Color color) {
-    return Container(
-      padding: EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withOpacity(0.3)),
-      ),
-      child: Column(
-        children: [
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: color,
-            ),
-          ),
-          Text(label, style: TextStyle(fontSize: 10, color: Colors.grey)),
-        ],
-      ),
-    );
-  }
-
-  void _showAllProductProfits() {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text('All Product Profits (${_productProfitReport.length})'),
-          content: Container(
-            width: double.maxFinite,
-            height: 400,
-            child: ListView.builder(
-              itemCount: _productProfitReport.length,
-              itemBuilder: (context, index) {
-                var key = _productProfitReport.keys.toList()[index];
-                var value = _productProfitReport.values.toList()[index];
-                return Card(
-                  margin: EdgeInsets.symmetric(vertical: 4),
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: value >= 0
-                          ? Colors.green.withOpacity(0.1)
-                          : Colors.red.withOpacity(0.1),
-                      child: Icon(
-                        value >= 0 ? Icons.trending_up : Icons.trending_down,
-                        size: 16,
-                        color: value >= 0 ? Colors.green : Colors.red,
-                      ),
-                    ),
-                    title: Text(key),
-                    trailing: Text(
-                      'Rs ${value.toStringAsFixed(2)}',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: value >= 0 ? Colors.green : Colors.red,
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
+              SizedBox(height: 8),
+              Text('You can open this file directly in Microsoft Excel, Google Sheets, or WPS Office.', style: TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+            ],
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text('Close'),
-            ),
+            ElevatedButton(onPressed: () => Navigator.pop(ctx), child: Text('OK')),
           ],
-        );
-      },
-    );
-  }
-
-  void _showAllCustomers() {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text('All Customers (${_customerReport.length})'),
-          content: Container(
-            width: double.maxFinite,
-            height: 400,
-            child: ListView.builder(
-              itemCount: _customerReport.length,
-              itemBuilder: (context, index) {
-                var customer = _customerReport[index];
-                return Card(
-                  margin: EdgeInsets.symmetric(vertical: 4),
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: Colors.blue.withOpacity(0.1),
-                      child: Text(
-                        customer['customer_name'].toString().substring(0, 1),
-                        style: TextStyle(fontSize: 14),
-                      ),
-                    ),
-                    title: Text(customer['customer_name'].toString()),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Purchases: ${customer['total_purchases']}'),
-                        Text(
-                          'Spent: Rs ${(customer['total_spent']?.toDouble() ?? 0).toStringAsFixed(2)}',
-                        ),
-                        Text(
-                          'Profit: Rs ${(customer['total_profit']?.toDouble() ?? 0).toStringAsFixed(2)}',
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text('Close'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  Future<void> _selectMonth(BuildContext context) async {
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: _selectedMonth,
-      firstDate: DateTime(2020),
-      lastDate: DateTime.now(),
-      initialDatePickerMode: DatePickerMode.year,
-    );
-
-    if (picked != null && picked != _selectedMonth) {
-      setState(() {
-        _selectedMonth = DateTime(picked.year, picked.month);
-      });
-      _loadReports();
+        ),
+      );
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error exporting CSV: $e'), backgroundColor: AppColors.danger),
+      );
     }
+  }
+
+  Future<void> _exportToPdf() async {
+    try {
+      final pdf = pw.Document();
+      final profile = ShopProfileService();
+
+      pdf.addPage(
+        pw.MultiPage(
+          pageFormat: PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(32),
+          build: (pw.Context context) {
+            return [
+              // Header
+              pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [
+                  pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(profile.shopName.toUpperCase(), style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold, color: PdfColor.fromHex('#0F172A'))),
+                      pw.Text(profile.shopAddress, style: pw.TextStyle(fontSize: 9, color: PdfColor.fromHex('#475569'))),
+                      pw.Text('Phone: ${profile.shopPhone}', style: pw.TextStyle(fontSize: 9, color: PdfColor.fromHex('#475569'))),
+                    ],
+                  ),
+                  pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.end,
+                    children: [
+                      pw.Text('FINANCIAL & INVENTORY REPORT', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: PdfColor.fromHex('#4F46E5'))),
+                      pw.Text('Range: ${_timeRange.toUpperCase()}', style: pw.TextStyle(fontSize: 9, color: PdfColor.fromHex('#0F172A'))),
+                      pw.Text('Date: ${DateFormat('dd MMM yyyy, hh:mm a').format(DateTime.now())}', style: pw.TextStyle(fontSize: 8, color: PdfColor.fromHex('#475569'))),
+                    ],
+                  ),
+                ],
+              ),
+              pw.SizedBox(height: 16),
+              pw.Divider(color: PdfColor.fromHex('#E2E8F0')),
+              pw.SizedBox(height: 12),
+
+              // KPI Table
+              pw.Text('EXECUTIVE FINANCIAL PERFORMANCE', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColor.fromHex('#0F172A'))),
+              pw.SizedBox(height: 8),
+              pw.Table(
+                border: pw.TableBorder.all(color: PdfColor.fromHex('#E2E8F0')),
+                children: [
+                  pw.TableRow(
+                    decoration: pw.BoxDecoration(color: PdfColor.fromHex('#0F172A')),
+                    children: [
+                      pw.Padding(padding: pw.EdgeInsets.all(6), child: pw.Text('Key Metric', style: pw.TextStyle(color: PdfColors.white, fontWeight: pw.FontWeight.bold, fontSize: 9))),
+                      pw.Padding(padding: pw.EdgeInsets.all(6), child: pw.Text('PKR Value', textAlign: pw.TextAlign.right, style: pw.TextStyle(color: PdfColors.white, fontWeight: pw.FontWeight.bold, fontSize: 9))),
+                    ],
+                  ),
+                  _buildPdfTableRow('Total Revenue (Gross Sales)', 'Rs ${_totalRevenue.toStringAsFixed(2)}'),
+                  _buildPdfTableRow('Cost of Goods Sold (COGS)', 'Rs ${_totalCost.toStringAsFixed(2)}'),
+                  _buildPdfTableRow('Gross Profit on Sales', '+Rs ${_grossProfit.toStringAsFixed(2)}'),
+                  _buildPdfTableRow('Operating Expenses (Investments)', '-Rs ${_totalExpenses.toStringAsFixed(2)}'),
+                  _buildPdfTableRow('NET ESTIMATED PROFIT', 'Rs ${_netProfit.toStringAsFixed(2)}', isBold: true),
+                  _buildPdfTableRow('Total Invoices / Orders', '$_totalOrders order(s)'),
+                  _buildPdfTableRow('Total Inventory Cost Value', 'Rs ${_inventoryCostValue.toStringAsFixed(2)}'),
+                  _buildPdfTableRow('Total Inventory Retail Value', 'Rs ${_inventoryRetailValue.toStringAsFixed(2)}'),
+                  _buildPdfTableRow('Active Products Count', '$_totalProductsCount (${_lowStockCount} low stock alerts)'),
+                ],
+              ),
+
+              pw.SizedBox(height: 20),
+
+              // Sales Transactions
+              pw.Text('TRANSACTION SUMMARY (${_filteredSales.length})', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColor.fromHex('#0F172A'))),
+              pw.SizedBox(height: 8),
+              pw.Table(
+                border: pw.TableBorder.all(color: PdfColor.fromHex('#E2E8F0')),
+                children: [
+                  pw.TableRow(
+                    decoration: pw.BoxDecoration(color: PdfColor.fromHex('#F1F5F9')),
+                    children: [
+                      pw.Padding(padding: pw.EdgeInsets.all(5), child: pw.Text('Inv #', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 8))),
+                      pw.Padding(padding: pw.EdgeInsets.all(5), child: pw.Text('Date', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 8))),
+                      pw.Padding(padding: pw.EdgeInsets.all(5), child: pw.Text('Customer', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 8))),
+                      pw.Padding(padding: pw.EdgeInsets.all(5), child: pw.Text('Item Description', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 8))),
+                      pw.Padding(padding: pw.EdgeInsets.all(5), child: pw.Text('Total (Rs)', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 8))),
+                    ],
+                  ),
+                  ..._filteredSales.take(25).map((s) => pw.TableRow(
+                    children: [
+                      pw.Padding(padding: pw.EdgeInsets.all(4), child: pw.Text(s.invoiceNo ?? 'INV-${s.id}', style: pw.TextStyle(fontSize: 7.5))),
+                      pw.Padding(padding: pw.EdgeInsets.all(4), child: pw.Text(DateFormat('dd/MM').format(s.saleDate), style: pw.TextStyle(fontSize: 7.5))),
+                      pw.Padding(padding: pw.EdgeInsets.all(4), child: pw.Text(s.customerName ?? 'Walk-in', style: pw.TextStyle(fontSize: 7.5))),
+                      pw.Padding(padding: pw.EdgeInsets.all(4), child: pw.Text(s.productName, style: pw.TextStyle(fontSize: 7.5))),
+                      pw.Padding(padding: pw.EdgeInsets.all(4), child: pw.Text('Rs ${s.totalAmount.toStringAsFixed(0)}', textAlign: pw.TextAlign.right, style: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold))),
+                    ],
+                  )),
+                ],
+              ),
+            ];
+          },
+        ),
+      );
+
+      final pdfBytes = await pdf.save();
+      await Printing.layoutPdf(
+        onLayout: (PdfPageFormat format) async => pdfBytes,
+        name: 'Report_${_timeRange}_${DateFormat('yyyyMMdd').format(DateTime.now())}.pdf',
+      );
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error generating PDF report: $e'), backgroundColor: AppColors.danger),
+      );
+    }
+  }
+
+  pw.TableRow _buildPdfTableRow(String label, String value, {bool isBold = false}) {
+    return pw.TableRow(
+      children: [
+        pw.Padding(
+          padding: pw.EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: pw.Text(label, style: pw.TextStyle(fontSize: 8.5, fontWeight: isBold ? pw.FontWeight.bold : pw.FontWeight.normal)),
+        ),
+        pw.Padding(
+          padding: pw.EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: pw.Text(value, textAlign: pw.TextAlign.right, style: pw.TextStyle(fontSize: 8.5, fontWeight: isBold ? pw.FontWeight.bold : pw.FontWeight.normal, color: isBold ? PdfColor.fromHex('#4F46E5') : null)),
+        ),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return ResponsiveScaffold(
-      title: 'Reports & Analytics',
+      title: 'Reports & Business Analytics',
       currentRoute: '/reports',
       actions: [
-        IconButton(
-          icon: Icon(Icons.calendar_month_rounded),
-          tooltip: 'Select Month',
-          onPressed: () => _selectMonth(context),
+        ElevatedButton.icon(
+          onPressed: _exportToCsv,
+          icon: Icon(Icons.table_view_rounded, size: 16),
+          label: Text('Excel / CSV Export'),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Color(0xFF107C41), // Excel Green
+            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            textStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+          ),
         ),
-        IconButton(
-          icon: Icon(Icons.refresh_rounded),
-          tooltip: 'Refresh',
-          onPressed: _loadReports,
+        SizedBox(width: 8),
+        ElevatedButton.icon(
+          onPressed: _exportToPdf,
+          icon: Icon(Icons.picture_as_pdf_rounded, size: 16),
+          label: Text('PDF Report'),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            textStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+          ),
         ),
+        SizedBox(width: 8),
+        IconButton(icon: Icon(Icons.refresh_rounded), tooltip: 'Refresh', onPressed: _loadReports),
         SizedBox(width: 8),
       ],
       body: _isLoading
           ? Center(child: CircularProgressIndicator(color: AppColors.primary))
           : SingleChildScrollView(
+              padding: EdgeInsets.all(20),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Month Selector
-                  Card(
-                    margin: EdgeInsets.all(10),
-                    child: ListTile(
-                      leading: Icon(Icons.calendar_month, color: Colors.blue),
-                      title: Text('Selected Month'),
-                      subtitle: Text(
-                        DateFormat('MMMM yyyy').format(_selectedMonth),
-                      ),
-                      trailing: ElevatedButton(
-                        onPressed: () => _selectMonth(context),
-                        child: Text('Change Month'),
-                      ),
+                  // Range Selector Header Bar
+                  Container(
+                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.cardBorder),
                     ),
-                  ),
-
-                  // Monthly Report
-                  _buildMonthlyReportCard(),
-
-                  // Sales Report
-                  _buildSalesReportCard(),
-
-                  // Profit Analysis
-                  _buildProfitAnalysisCard(),
-
-                  // Product-wise Profit
-                  _buildProductProfitCard(),
-
-                  // Stock Report
-                  _buildStockReportCard(),
-
-                  // Investment Report
-                  _buildInvestmentReportCard(),
-
-                  // Customer Analysis
-                  _buildCustomerAnalysisCard(),
-
-                  SizedBox(height: 20),
-
-                  // Export Button
-                  Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 20),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        onPressed: () {
-                          // Export reports functionality
-                          _exportReports();
-                        },
-                        icon: Icon(Icons.download),
-                        label: Text('Export All Reports'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.blue,
-                          padding: EdgeInsets.symmetric(vertical: 15),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('Reporting Period:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.textPrimary)),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            _buildRangeChip('daily', "Today's Sales"),
+                            _buildRangeChip('weekly', 'Last 7 Days'),
+                            _buildRangeChip('monthly', 'This Month'),
+                            _buildRangeChip('all', 'All Time'),
+                          ],
                         ),
-                      ),
+                      ],
                     ),
                   ),
 
-                  SizedBox(height: 30),
+                  SizedBox(height: 16),
+
+                  // Financial KPI Metric Grid
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final isWide = constraints.maxWidth >= 800;
+                      return GridView.count(
+                        crossAxisCount: isWide ? 4 : 2,
+                        shrinkWrap: true,
+                        physics: NeverScrollableScrollPhysics(),
+                        crossAxisSpacing: 12,
+                        mainAxisSpacing: 12,
+                        childAspectRatio: isWide ? 2.1 : 2.0,
+                        children: [
+                          _buildKpiCard('Gross Sales Revenue', 'Rs ${_totalRevenue.toStringAsFixed(0)}', '${_totalOrders} orders completed', Icons.payments_rounded, AppColors.primary),
+                          _buildKpiCard('Cost of Goods (COGS)', 'Rs ${_totalCost.toStringAsFixed(0)}', 'Inventory purchase cost', Icons.shopping_cart_checkout_rounded, Color(0xFF64748B)),
+                          _buildKpiCard('Operating Expenses', 'Rs ${_totalExpenses.toStringAsFixed(0)}', 'Rent, bills, investments', Icons.receipt_long_rounded, AppColors.warning),
+                          _buildKpiCard('Estimated Net Profit', 'Rs ${_netProfit.toStringAsFixed(0)}', _netProfit >= 0 ? 'Profitable performance' : 'Negative cash flow', Icons.trending_up_rounded, _netProfit >= 0 ? AppColors.success : AppColors.danger),
+                        ],
+                      );
+                    },
+                  ),
+
+                  SizedBox(height: 16),
+
+                  // Inventory Health & Valuation Card
+                  Container(
+                    padding: EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.cardBorder),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('INVENTORY VALUATION & STOCK METRICS', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: AppColors.textSecondary, letterSpacing: 0.8)),
+                        SizedBox(height: 14),
+                        Row(
+                          children: [
+                            _buildMetricBlock('Total Inventory Cost Value', 'Rs ${_inventoryCostValue.toStringAsFixed(0)}', AppColors.primary),
+                            SizedBox(width: 14),
+                            _buildMetricBlock('Estimated Retail / Selling Value', 'Rs ${_inventoryRetailValue.toStringAsFixed(0)}', Color(0xFF0284C7)),
+                            SizedBox(width: 14),
+                            _buildMetricBlock('Potential Gross Margin', '+Rs ${(_inventoryRetailValue - _inventoryCostValue).toStringAsFixed(0)}', AppColors.success),
+                            SizedBox(width: 14),
+                            _buildMetricBlock('Catalog Items', '$_totalProductsCount (${_lowStockCount} Low)', _lowStockCount > 0 ? AppColors.warning : AppColors.success),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  SizedBox(height: 16),
+
+                  // Detailed Sales List for the Selected Period
+                  Container(
+                    padding: EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.cardBorder),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('TRANSACTIONS IN PERIOD (${_filteredSales.length})', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: AppColors.textSecondary, letterSpacing: 0.8)),
+                            Text('Units Sold: $_totalUnitsSold pcs', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: AppColors.primary)),
+                          ],
+                        ),
+                        SizedBox(height: 12),
+                        _filteredSales.isEmpty
+                            ? Padding(
+                                padding: EdgeInsets.all(24),
+                                child: Center(child: Text('No sales records in this time range.', style: TextStyle(color: AppColors.textMuted))),
+                              )
+                            : ListView.separated(
+                                shrinkWrap: true,
+                                physics: NeverScrollableScrollPhysics(),
+                                itemCount: _filteredSales.take(20).length,
+                                separatorBuilder: (_, __) => Divider(height: 10, color: AppColors.cardBorder),
+                                itemBuilder: (context, idx) {
+                                  final s = _filteredSales[idx];
+                                  return Row(
+                                    children: [
+                                      Container(
+                                        padding: EdgeInsets.all(8),
+                                        decoration: BoxDecoration(color: AppColors.primaryLight, borderRadius: BorderRadius.circular(8)),
+                                        child: Icon(Icons.receipt_rounded, color: AppColors.primary, size: 18),
+                                      ),
+                                      SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(s.productName, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.textPrimary)),
+                                            Text('${s.customerName ?? "Walk-in"} • ${DateFormat('dd MMM yyyy, hh:mm a').format(s.saleDate)}', style: TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+                                          ],
+                                        ),
+                                      ),
+                                      Column(
+                                        crossAxisAlignment: CrossAxisAlignment.end,
+                                        children: [
+                                          Text('Rs ${s.totalAmount.toStringAsFixed(2)}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppColors.textPrimary)),
+                                          Text('Profit: +Rs ${s.profit.toStringAsFixed(0)}', style: TextStyle(fontSize: 11, color: AppColors.success, fontWeight: FontWeight.bold)),
+                                        ],
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
     );
   }
 
-  void _exportReports() {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text('Export Reports'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: Icon(Icons.insert_drive_file, color: Colors.blue),
-                title: Text('Export as CSV'),
-                onTap: () {
-                  Navigator.pop(context);
-                  _showExportSuccess('CSV');
-                },
-              ),
-              ListTile(
-                leading: Icon(Icons.picture_as_pdf, color: Colors.red),
-                title: Text('Export as PDF'),
-                onTap: () {
-                  Navigator.pop(context);
-                  _showExportSuccess('PDF');
-                },
-              ),
-              ListTile(
-                leading: Icon(Icons.table_chart, color: Colors.green),
-                title: Text('Export as Excel'),
-                onTap: () {
-                  Navigator.pop(context);
-                  _showExportSuccess('Excel');
-                },
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text('Cancel'),
-            ),
-          ],
-        );
+  Widget _buildRangeChip(String key, String label) {
+    final isSelected = _timeRange == key;
+    return ChoiceChip(
+      label: Text(label, style: TextStyle(fontSize: 11, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal, color: isSelected ? Colors.white : AppColors.textPrimary)),
+      selected: isSelected,
+      selectedColor: AppColors.primary,
+      backgroundColor: AppColors.surfaceSubtle,
+      onSelected: (_) {
+        setState(() => _timeRange = key);
+        _loadReports();
       },
     );
   }
 
-  void _showExportSuccess(String format) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Reports exported as $format successfully'),
-        backgroundColor: Colors.green,
-        duration: Duration(seconds: 2),
+  Widget _buildKpiCard(String title, String value, String sub, IconData icon, Color color) {
+    return Container(
+      padding: EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(title, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.textSecondary)),
+              Icon(icon, color: color, size: 20),
+            ],
+          ),
+          Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: color), maxLines: 1, overflow: TextOverflow.ellipsis),
+          Text(sub, style: TextStyle(fontSize: 10, color: AppColors.textMuted), maxLines: 1, overflow: TextOverflow.ellipsis),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMetricBlock(String label, String value, Color color) {
+    return Expanded(
+      child: Container(
+        padding: EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: color.withOpacity(0.2)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: TextStyle(fontSize: 10, color: AppColors.textSecondary), maxLines: 1, overflow: TextOverflow.ellipsis),
+            SizedBox(height: 4),
+            Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: color), maxLines: 1, overflow: TextOverflow.ellipsis),
+          ],
+        ),
       ),
     );
   }

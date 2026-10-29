@@ -1,8 +1,10 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../models/product_model.dart';
 import '../database/product_repository.dart';
 import '../utils/constants.dart';
 import '../widgets/responsive_scaffold.dart';
+import '../widgets/product_form_dialog.dart';
 
 class ProductsScreen extends StatefulWidget {
   @override
@@ -13,8 +15,12 @@ class _ProductsScreenState extends State<ProductsScreen> {
   final ProductRepository _productRepo = ProductRepository();
   List<Product> _products = [];
   List<Product> _filteredProducts = [];
+  List<String> _categories = [];
   bool _isLoading = true;
   String _searchQuery = '';
+  String _selectedCategory = 'All';
+  String _selectedStatus = 'All'; // All, In Stock, Low Stock, Out of Stock
+  bool _isGridView = false;
 
   @override
   void initState() {
@@ -25,37 +31,58 @@ class _ProductsScreenState extends State<ProductsScreen> {
   Future<void> _loadProducts() async {
     setState(() => _isLoading = true);
     try {
-      List<Product> products = await _productRepo.getAllProducts();
+      final products = await _productRepo.getAllProducts();
+      final categories = await _productRepo.getCategories();
       setState(() {
         _products = products;
-        _filteredProducts = products;
+        _categories = categories;
         _isLoading = false;
       });
+      _applyFilters();
     } catch (e) {
       print("Error loading products: $e");
       setState(() => _isLoading = false);
     }
   }
 
-  void _searchProducts(String query) {
+  void _applyFilters() {
     setState(() {
-      _searchQuery = query;
-      if (query.isEmpty) {
-        _filteredProducts = _products;
-      } else {
-        _filteredProducts = _products.where((product) {
-          return product.name.toLowerCase().contains(query.toLowerCase()) ||
-              (product.category?.toLowerCase() ?? '').contains(query.toLowerCase()) ||
-              (product.barcode?.toLowerCase() ?? '').contains(query.toLowerCase());
-        }).toList();
-      }
+      _filteredProducts = _products.where((p) {
+        // Search
+        final matchesSearch = _searchQuery.isEmpty ||
+            p.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
+            (p.sku?.toLowerCase() ?? '').contains(_searchQuery.toLowerCase()) ||
+            (p.barcode?.toLowerCase() ?? '').contains(_searchQuery.toLowerCase()) ||
+            (p.category?.toLowerCase() ?? '').contains(_searchQuery.toLowerCase()) ||
+            (p.brand?.toLowerCase() ?? '').contains(_searchQuery.toLowerCase());
+
+        // Category
+        final matchesCategory = _selectedCategory == 'All' || p.category == _selectedCategory;
+
+        // Status
+        bool matchesStatus = true;
+        if (_selectedStatus == 'In Stock') {
+          matchesStatus = p.currentQuantity >= p.minStockLevel;
+        } else if (_selectedStatus == 'Low Stock') {
+          matchesStatus = p.currentQuantity < p.minStockLevel && p.currentQuantity > 0;
+        } else if (_selectedStatus == 'Out of Stock') {
+          matchesStatus = p.currentQuantity <= 0;
+        }
+
+        return matchesSearch && matchesCategory && matchesStatus;
+      }).toList();
     });
   }
 
+  void _onSearchChanged(String query) {
+    _searchQuery = query;
+    _applyFilters();
+  }
+
   Color _getStockColor(Product product) {
-    if (product.currentQuantity <= 0) return AppColors.stockOut;
-    if (product.currentQuantity < product.minStockLevel) return AppColors.danger;
-    if (product.currentQuantity > product.maxStockLevel) return AppColors.warning;
+    if (product.currentQuantity <= 0) return AppColors.danger;
+    if (product.currentQuantity < product.minStockLevel) return AppColors.warning;
+    if (product.currentQuantity > product.maxStockLevel) return AppColors.info;
     return AppColors.success;
   }
 
@@ -66,123 +93,12 @@ class _ProductsScreenState extends State<ProductsScreen> {
     return 'In Stock';
   }
 
-  Future<void> _editProduct(Product product) async {
-    final nameController = TextEditingController(text: product.name);
-    final categoryController = TextEditingController(text: product.category ?? '');
-    final quantityController = TextEditingController(text: product.currentQuantity.toString());
-    final minStockController = TextEditingController(text: product.minStockLevel.toString());
-    final maxStockController = TextEditingController(text: product.maxStockLevel.toString());
-    final buyPriceController = TextEditingController(text: product.buyingPrice.toString());
-    final sellPriceController = TextEditingController(text: product.sellingPrice.toString());
+  void _openAddProduct() {
+    ProductFormDialog.show(context, onSaved: _loadProducts);
+  }
 
-    await showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Text('Edit Product', style: TextStyle(fontWeight: FontWeight.bold)),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameController,
-                  decoration: InputDecoration(labelText: 'Product Name *'),
-                ),
-                SizedBox(height: 10),
-                TextField(
-                  controller: categoryController,
-                  decoration: InputDecoration(labelText: 'Category'),
-                ),
-                SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: quantityController,
-                        decoration: InputDecoration(labelText: 'Stock Qty'),
-                        keyboardType: TextInputType.number,
-                      ),
-                    ),
-                    SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: minStockController,
-                        decoration: InputDecoration(labelText: 'Min Stock'),
-                        keyboardType: TextInputType.number,
-                      ),
-                    ),
-                  ],
-                ),
-                SizedBox(height: 10),
-                TextField(
-                  controller: maxStockController,
-                  decoration: InputDecoration(labelText: 'Max Stock Threshold'),
-                  keyboardType: TextInputType.number,
-                ),
-                SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: buyPriceController,
-                        decoration: InputDecoration(labelText: 'Buying Price (Rs)'),
-                        keyboardType: TextInputType.number,
-                      ),
-                    ),
-                    SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: sellPriceController,
-                        decoration: InputDecoration(labelText: 'Selling Price (Rs)'),
-                        keyboardType: TextInputType.number,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                Product updatedProduct = Product(
-                  id: product.id,
-                  name: nameController.text.trim(),
-                  category: categoryController.text.trim().isEmpty ? null : categoryController.text.trim(),
-                  currentQuantity: int.tryParse(quantityController.text) ?? 0,
-                  minStockLevel: int.tryParse(minStockController.text) ?? 5,
-                  maxStockLevel: int.tryParse(maxStockController.text) ?? 100,
-                  buyingPrice: double.tryParse(buyPriceController.text) ?? 0,
-                  sellingPrice: double.tryParse(sellPriceController.text) ?? 0,
-                  description: product.description,
-                  barcode: product.barcode,
-                  createdAt: product.createdAt,
-                );
-
-                await _productRepo.updateProduct(updatedProduct);
-                _loadProducts();
-                if (!context.mounted) return;
-                Navigator.pop(context);
-
-                if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Product updated successfully'),
-                    backgroundColor: AppColors.secondary,
-                  ),
-                );
-              },
-              child: Text('Save Changes'),
-            ),
-          ],
-        );
-      },
-    );
+  void _openEditProduct(Product product) {
+    ProductFormDialog.show(context, product: product, onSaved: _loadProducts);
   }
 
   Future<void> _deleteProduct(Product product) async {
@@ -191,8 +107,14 @@ class _ProductsScreenState extends State<ProductsScreen> {
       builder: (context) {
         return AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Text('Delete Product?'),
-          content: Text('Are you sure you want to remove "${product.name}" from inventory?'),
+          title: Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, color: AppColors.danger),
+              SizedBox(width: 8),
+              Text('Delete Product?'),
+            ],
+          ),
+          content: Text('Are you sure you want to permanently delete "${product.name}"?'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -201,7 +123,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
             ElevatedButton(
               onPressed: () => Navigator.pop(context, true),
               style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
-              child: Text('Delete'),
+              child: Text('Delete Product'),
             ),
           ],
         );
@@ -227,36 +149,88 @@ class _ProductsScreenState extends State<ProductsScreen> {
       builder: (context) {
         final stockVal = product.currentQuantity * product.buyingPrice;
         final profitPerItem = product.sellingPrice - product.buyingPrice;
+        final marginPct = product.buyingPrice > 0 ? (profitPerItem / product.buyingPrice) * 100 : 0.0;
+        final variants = product.variants;
+
         return AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          titlePadding: EdgeInsets.all(16),
+          contentPadding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
           title: Row(
             children: [
-              Icon(Icons.inventory_2_rounded, color: AppColors.primary),
-              SizedBox(width: 8),
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: AppColors.primaryLight,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: product.imagePath != null && File(product.imagePath!).existsSync()
+                    ? ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.file(File(product.imagePath!), fit: BoxFit.cover),
+                      )
+                    : Icon(Icons.inventory_2_rounded, color: AppColors.primary),
+              ),
+              SizedBox(width: 12),
               Expanded(
-                child: Text(
-                  product.name,
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                  overflow: TextOverflow.ellipsis,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      product.name,
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppColors.textPrimary),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      '${product.brand ?? "Brand N/A"} • ${product.category ?? "General"}',
+                      style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
-          content: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _buildDetailRow('Category', product.category ?? 'Unassigned'),
-                _buildDetailRow('Current Stock', '${product.currentQuantity} units'),
-                _buildDetailRow('Stock Status', _getStockStatus(product)),
-                _buildDetailRow('Min Threshold', '${product.minStockLevel} units'),
-                _buildDetailRow('Max Threshold', '${product.maxStockLevel} units'),
-                _buildDetailRow('Buying Price', 'Rs ${product.buyingPrice.toStringAsFixed(2)}'),
-                _buildDetailRow('Selling Price', 'Rs ${product.sellingPrice.toStringAsFixed(2)}'),
-                _buildDetailRow('Total Stock Value', 'Rs ${stockVal.toStringAsFixed(2)}'),
-                _buildDetailRow('Margin / Item', '+Rs ${profitPerItem.toStringAsFixed(2)}'),
-              ],
+          content: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: 480),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Divider(color: AppColors.cardBorder),
+                  _buildDetailRow('SKU Code', product.sku ?? 'Not set'),
+                  _buildDetailRow('Barcode / IMEI', product.barcode ?? 'Not set'),
+                  _buildDetailRow('Unit of Measure', product.unit),
+                  _buildDetailRow('Current Stock', '${product.currentQuantity} ${product.unit}'),
+                  _buildDetailRow('Stock Status', _getStockStatus(product)),
+                  _buildDetailRow('Min Alert Level', '${product.minStockLevel} ${product.unit}'),
+                  _buildDetailRow('Max Threshold', '${product.maxStockLevel} ${product.unit}'),
+                  _buildDetailRow('Cost Price', 'Rs ${product.buyingPrice.toStringAsFixed(2)}'),
+                  _buildDetailRow('Selling Price', 'Rs ${product.sellingPrice.toStringAsFixed(2)}'),
+                  _buildDetailRow('Margin / Item', '+Rs ${profitPerItem.toStringAsFixed(2)} (${marginPct.toStringAsFixed(1)}%)'),
+                  _buildDetailRow('Total Stock Value', 'Rs ${stockVal.toStringAsFixed(2)}'),
+                  if (variants.isNotEmpty) ...[
+                    SizedBox(height: 8),
+                    Text('Variants:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.textPrimary)),
+                    SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: variants.map((v) => Chip(
+                        label: Text('${v.name}: ${v.value}', style: TextStyle(fontSize: 11)),
+                        backgroundColor: AppColors.surfaceSubtle,
+                      )).toList(),
+                    ),
+                  ],
+                  if (product.description != null && product.description!.isNotEmpty) ...[
+                    SizedBox(height: 8),
+                    Text('Notes / Specs:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.textPrimary)),
+                    Text(product.description!, style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                  ],
+                ],
+              ),
             ),
           ),
           actions: [
@@ -267,10 +241,10 @@ class _ProductsScreenState extends State<ProductsScreen> {
             ElevatedButton.icon(
               onPressed: () {
                 Navigator.pop(context);
-                _editProduct(product);
+                _openEditProduct(product);
               },
               icon: Icon(Icons.edit_rounded, size: 16),
-              label: Text('Edit'),
+              label: Text('Edit Product'),
             ),
           ],
         );
@@ -284,7 +258,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
       child: Row(
         children: [
           SizedBox(
-            width: 120,
+            width: 130,
             child: Text(
               '$label:',
               style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.textSecondary, fontSize: 13),
@@ -303,14 +277,19 @@ class _ProductsScreenState extends State<ProductsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final inStockCount = _products.where((p) => p.currentQuantity > 0).length;
+    final inStockCount = _products.where((p) => p.currentQuantity >= p.minStockLevel).length;
     final lowStockCount = _products.where((p) => p.currentQuantity < p.minStockLevel && p.currentQuantity > 0).length;
-    final outOfStockCount = _products.where((p) => p.currentQuantity == 0).length;
+    final outOfStockCount = _products.where((p) => p.currentQuantity <= 0).length;
 
     return ResponsiveScaffold(
-      title: 'Products & Inventory',
+      title: 'Products & Inventory Catalog',
       currentRoute: '/products',
       actions: [
+        IconButton(
+          icon: Icon(_isGridView ? Icons.view_list_rounded : Icons.grid_view_rounded),
+          tooltip: _isGridView ? 'Switch to List View' : 'Switch to Grid View',
+          onPressed: () => setState(() => _isGridView = !_isGridView),
+        ),
         IconButton(
           icon: Icon(Icons.refresh_rounded),
           tooltip: 'Refresh',
@@ -319,9 +298,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
         SizedBox(width: 8),
       ],
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () {
-          Navigator.pushNamed(context, '/add_product').then((_) => _loadProducts());
-        },
+        onPressed: _openAddProduct,
         icon: Icon(Icons.add_rounded),
         label: Text('Add Product'),
         backgroundColor: AppColors.primary,
@@ -330,38 +307,85 @@ class _ProductsScreenState extends State<ProductsScreen> {
           ? Center(child: CircularProgressIndicator(color: AppColors.primary))
           : Column(
               children: [
-                // Search and Filters Header
+                // Top Search and Quick Stats Bar
                 Container(
                   color: Colors.white,
-                  padding: EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                  padding: EdgeInsets.all(16),
                   child: Column(
                     children: [
                       // Quick Summary Stats Row
                       Row(
                         children: [
-                          _buildStatBox('Total Catalog', '${_products.length}', AppColors.primary),
+                          _buildStatBox('Total Catalog', '${_products.length}', AppColors.primary, () {
+                            setState(() => _selectedStatus = 'All');
+                            _applyFilters();
+                          }),
                           SizedBox(width: 10),
-                          _buildStatBox('In Stock', '$inStockCount', AppColors.success),
+                          _buildStatBox('In Stock', '$inStockCount', AppColors.success, () {
+                            setState(() => _selectedStatus = 'In Stock');
+                            _applyFilters();
+                          }),
                           SizedBox(width: 10),
-                          _buildStatBox('Low Stock', '$lowStockCount', AppColors.warning),
+                          _buildStatBox('Low Stock', '$lowStockCount', AppColors.warning, () {
+                            setState(() => _selectedStatus = 'Low Stock');
+                            _applyFilters();
+                          }),
                           SizedBox(width: 10),
-                          _buildStatBox('Out of Stock', '$outOfStockCount', AppColors.danger),
+                          _buildStatBox('Out of Stock', '$outOfStockCount', AppColors.danger, () {
+                            setState(() => _selectedStatus = 'Out of Stock');
+                            _applyFilters();
+                          }),
                         ],
                       ),
                       SizedBox(height: 14),
-                      TextField(
-                        onChanged: _searchProducts,
-                        decoration: InputDecoration(
-                          hintText: 'Search products by name, brand, category, or barcode...',
-                          prefixIcon: Icon(Icons.search_rounded, color: AppColors.textSecondary),
-                          suffixIcon: _searchQuery.isNotEmpty
-                              ? IconButton(
-                                  icon: Icon(Icons.clear_rounded),
-                                  onPressed: () => _searchProducts(''),
-                                )
-                              : null,
-                          contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        ),
+
+                      // Search Bar & Filter Row
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              onChanged: _onSearchChanged,
+                              style: TextStyle(color: AppColors.textPrimary, fontSize: 14),
+                              decoration: InputDecoration(
+                                hintText: 'Search by name, SKU, barcode, brand, or category...',
+                                prefixIcon: Icon(Icons.search_rounded, color: AppColors.primary),
+                                suffixIcon: _searchQuery.isNotEmpty
+                                    ? IconButton(
+                                        icon: Icon(Icons.clear_rounded),
+                                        onPressed: () {
+                                          _onSearchChanged('');
+                                        },
+                                      )
+                                    : null,
+                                contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              ),
+                            ),
+                          ),
+                          if (_categories.isNotEmpty) ...[
+                            SizedBox(width: 12),
+                            Container(
+                              padding: EdgeInsets.symmetric(horizontal: 12),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: AppColors.cardBorder),
+                              ),
+                              child: DropdownButtonHideUnderline(
+                                child: DropdownButton<String>(
+                                  value: _selectedCategory,
+                                  icon: Icon(Icons.filter_list_rounded, color: AppColors.primary),
+                                  items: ['All', ..._categories].map((c) => DropdownMenuItem(value: c, child: Text(c, style: TextStyle(fontSize: 13, color: AppColors.textPrimary)))).toList(),
+                                  onChanged: (val) {
+                                    if (val != null) {
+                                      setState(() => _selectedCategory = val);
+                                      _applyFilters();
+                                    }
+                                  },
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ],
                   ),
@@ -369,7 +393,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
 
                 Divider(color: AppColors.cardBorder, height: 1),
 
-                // Products List
+                // Products View (List or Grid)
                 Expanded(
                   child: _filteredProducts.isEmpty
                       ? Center(
@@ -388,13 +412,11 @@ class _ProductsScreenState extends State<ProductsScreen> {
                                   color: AppColors.textSecondary,
                                 ),
                               ),
-                              SizedBox(height: 10),
+                              SizedBox(height: 12),
                               ElevatedButton.icon(
-                                onPressed: () {
-                                  Navigator.pushNamed(context, '/add_product').then((_) => _loadProducts());
-                                },
+                                onPressed: _openAddProduct,
                                 icon: Icon(Icons.add_rounded),
-                                label: Text('Add New Product'),
+                                label: Text('Add First Product'),
                               ),
                             ],
                           ),
@@ -402,13 +424,23 @@ class _ProductsScreenState extends State<ProductsScreen> {
                       : RefreshIndicator(
                           onRefresh: _loadProducts,
                           color: AppColors.primary,
-                          child: ListView.builder(
-                            padding: EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                            itemCount: _filteredProducts.length,
-                            itemBuilder: (context, index) {
-                              return _buildProductCard(_filteredProducts[index]);
-                            },
-                          ),
+                          child: _isGridView
+                              ? GridView.builder(
+                                  padding: EdgeInsets.all(16),
+                                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                                    maxCrossAxisExtent: 320,
+                                    mainAxisExtent: 220,
+                                    crossAxisSpacing: 14,
+                                    mainAxisSpacing: 14,
+                                  ),
+                                  itemCount: _filteredProducts.length,
+                                  itemBuilder: (context, index) => _buildProductGridCard(_filteredProducts[index]),
+                                )
+                              : ListView.builder(
+                                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                  itemCount: _filteredProducts.length,
+                                  itemBuilder: (context, index) => _buildProductCard(_filteredProducts[index]),
+                                ),
                         ),
                 ),
               ],
@@ -416,36 +448,40 @@ class _ProductsScreenState extends State<ProductsScreen> {
     );
   }
 
-  Widget _buildStatBox(String label, String value, Color color) {
+  Widget _buildStatBox(String label, String value, Color color, VoidCallback onTap) {
     return Expanded(
-      child: Container(
-        padding: EdgeInsets.symmetric(vertical: 8, horizontal: 10),
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.08),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: color.withOpacity(0.2)),
-        ),
-        child: Column(
-          children: [
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: color,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+          decoration: BoxDecoration(
+            color: color.withOpacity(0.08),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: color.withOpacity(0.2)),
+          ),
+          child: Column(
+            children: [
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: color,
+                ),
               ),
-            ),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 10,
-                color: AppColors.textSecondary,
-                fontWeight: FontWeight.w500,
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 10,
+                  color: AppColors.textSecondary,
+                  fontWeight: FontWeight.w500,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -464,7 +500,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
         boxShadow: [
           BoxShadow(
             color: Colors.black.withOpacity(0.02),
-            blurRadius: 6,
+            blurRadius: 4,
             offset: Offset(0, 2),
           ),
         ],
@@ -473,28 +509,36 @@ class _ProductsScreenState extends State<ProductsScreen> {
         onTap: () => _showProductDetails(product),
         borderRadius: BorderRadius.circular(12),
         child: Padding(
-          padding: EdgeInsets.all(14),
+          padding: EdgeInsets.all(12),
           child: Row(
             children: [
+              // Product Image or Initial Icon
               Container(
-                width: 44,
-                height: 44,
+                width: 50,
+                height: 50,
                 decoration: BoxDecoration(
-                  color: statusColor.withOpacity(0.12),
+                  color: statusColor.withOpacity(0.1),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Center(
-                  child: Text(
-                    product.name.isNotEmpty ? product.name[0].toUpperCase() : 'P',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900,
-                      color: statusColor,
-                    ),
-                  ),
-                ),
+                child: product.imagePath != null && File(product.imagePath!).existsSync()
+                    ? ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.file(File(product.imagePath!), fit: BoxFit.cover),
+                      )
+                    : Center(
+                        child: Text(
+                          product.name.isNotEmpty ? product.name[0].toUpperCase() : 'P',
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w900,
+                            color: statusColor,
+                          ),
+                        ),
+                      ),
               ),
               SizedBox(width: 14),
+
+              // Product Info
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -509,6 +553,8 @@ class _ProductsScreenState extends State<ProductsScreen> {
                               fontWeight: FontWeight.bold,
                               color: AppColors.textPrimary,
                             ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                         Container(
@@ -528,32 +574,170 @@ class _ProductsScreenState extends State<ProductsScreen> {
                         ),
                       ],
                     ),
-                    SizedBox(height: 4),
-                    Text(
-                      'Stock: ${product.currentQuantity} units • Category: ${product.category ?? "General"}',
-                      style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                    SizedBox(height: 3),
+                    Row(
+                      children: [
+                        if (product.brand != null && product.brand!.isNotEmpty)
+                          Text('${product.brand} • ', style: TextStyle(fontSize: 12, color: AppColors.textSecondary, fontWeight: FontWeight.w600)),
+                        Text('${product.category ?? "General"}', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                        if (product.sku != null && product.sku!.isNotEmpty)
+                          Text(' • SKU: ${product.sku}', style: TextStyle(fontSize: 11, color: AppColors.textMuted)),
+                      ],
                     ),
                     SizedBox(height: 2),
                     Text(
-                      'Sell: Rs ${product.sellingPrice.toStringAsFixed(2)} • Buy: Rs ${product.buyingPrice.toStringAsFixed(2)}',
-                      style: TextStyle(fontSize: 11, color: AppColors.textMuted),
+                      'Stock: ${product.currentQuantity} ${product.unit} • Sell: Rs ${product.sellingPrice.toStringAsFixed(0)} • Cost: Rs ${product.buyingPrice.toStringAsFixed(0)}',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
                     ),
                   ],
                 ),
               ),
-              SizedBox(width: 12),
+
+              SizedBox(width: 10),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
                     icon: Icon(Icons.edit_rounded, color: AppColors.primary, size: 20),
-                    tooltip: 'Edit Product',
-                    onPressed: () => _editProduct(product),
+                    tooltip: 'Edit Stock / Product',
+                    onPressed: () => _openEditProduct(product),
                   ),
                   IconButton(
                     icon: Icon(Icons.delete_outline_rounded, color: AppColors.danger, size: 20),
                     tooltip: 'Delete Product',
                     onPressed: () => _deleteProduct(product),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProductGridCard(Product product) {
+    final statusColor = _getStockColor(product);
+    final statusText = _getStockStatus(product);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.cardBorder),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.02),
+            blurRadius: 4,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: InkWell(
+        onTap: () => _showProductDetails(product),
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: statusColor.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      statusText,
+                      style: TextStyle(color: statusColor, fontSize: 9, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      IconButton(
+                        icon: Icon(Icons.edit_rounded, color: AppColors.primary, size: 18),
+                        padding: EdgeInsets.zero,
+                        constraints: BoxConstraints(),
+                        tooltip: 'Edit',
+                        onPressed: () => _openEditProduct(product),
+                      ),
+                      SizedBox(width: 8),
+                      IconButton(
+                        icon: Icon(Icons.delete_outline_rounded, color: AppColors.danger, size: 18),
+                        padding: EdgeInsets.zero,
+                        constraints: BoxConstraints(),
+                        tooltip: 'Delete',
+                        onPressed: () => _deleteProduct(product),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              SizedBox(height: 8),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      width: 50,
+                      height: 50,
+                      decoration: BoxDecoration(
+                        color: statusColor.withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: product.imagePath != null && File(product.imagePath!).existsSync()
+                          ? ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.file(File(product.imagePath!), fit: BoxFit.cover),
+                            )
+                          : Center(
+                              child: Text(
+                                product.name.isNotEmpty ? product.name[0].toUpperCase() : 'P',
+                                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: statusColor),
+                              ),
+                            ),
+                    ),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            product.name,
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.textPrimary),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            '${product.brand ?? ""}',
+                            style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Divider(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Stock', style: TextStyle(fontSize: 10, color: AppColors.textMuted)),
+                      Text('${product.currentQuantity} ${product.unit}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: AppColors.textPrimary)),
+                    ],
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text('Sale Price', style: TextStyle(fontSize: 10, color: AppColors.textMuted)),
+                      Text('Rs ${product.sellingPrice.toStringAsFixed(0)}', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.primary)),
+                    ],
                   ),
                 ],
               ),

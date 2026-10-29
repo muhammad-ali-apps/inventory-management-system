@@ -11,6 +11,9 @@ import 'screens/add_investment_screen.dart';
 import 'screens/reports_screen.dart';
 import 'screens/sales_screen.dart';
 import 'screens/add_sale_screen.dart';
+import 'screens/purchases_screen.dart';
+import 'screens/customers_screen.dart';
+import 'screens/pos_screen.dart';
 import 'database/database_helper.dart';
 import 'services/shop_profile_service.dart';
 import 'utils/constants.dart';
@@ -139,6 +142,9 @@ class MyApp extends StatelessWidget {
         '/reports': (context) => ReportsScreen(),
         '/sales': (context) => SalesScreen(),
         '/add_sale': (context) => AddSaleScreen(),
+        '/pos': (context) => PosScreen(),
+        '/purchases': (context) => PurchasesScreen(),
+        '/customers': (context) => CustomersScreen(),
         '/low_stocks': (context) => LowStocksScreen(),
         '/in_stocks': (context) => InStocksScreen(),
       },
