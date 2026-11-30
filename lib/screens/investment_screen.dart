@@ -5,6 +5,8 @@ import '../utils/constants.dart';
 import '../widgets/responsive_scaffold.dart';
 
 class InvestmentsScreen extends StatefulWidget {
+  const InvestmentsScreen({super.key});
+
   @override
   _InvestmentsScreenState createState() => _InvestmentsScreenState();
 }
@@ -52,7 +54,9 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
       if (type == 'all') {
         _filteredInvestments = _investments;
       } else {
-        _filteredInvestments = _investments.where((inv) => inv.type == type).toList();
+        _filteredInvestments = _investments
+            .where((inv) => inv.type == type)
+            .toList();
       }
     });
   }
@@ -101,7 +105,9 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
       context: context,
       builder: (context) {
         return AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
           title: Text('Delete Investment Record?'),
           content: Text(
             'Are you sure you want to delete "${investment.description}" (Rs ${investment.amount.toStringAsFixed(2)})?',
@@ -113,7 +119,9 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(context, true),
-              style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.danger,
+              ),
               child: Text('Delete'),
             ),
           ],
@@ -155,7 +163,10 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
       ],
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () {
-          Navigator.pushNamed(context, '/add_investment').then((_) => _loadInvestments());
+          Navigator.pushNamed(
+            context,
+            '/add_investment',
+          ).then((_) => _loadInvestments());
         },
         icon: Icon(Icons.add_rounded),
         label: Text('Add Investment'),
@@ -207,7 +218,10 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                         children: [
                           _buildFilterPill('All Entries', 'all'),
                           SizedBox(width: 8),
-                          _buildFilterPill('Product Purchases', 'product_purchase'),
+                          _buildFilterPill(
+                            'Product Purchases',
+                            'product_purchase',
+                          ),
                           SizedBox(width: 8),
                           _buildFilterPill('Expenses', 'expense'),
                           SizedBox(width: 8),
@@ -227,7 +241,11 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.account_balance_wallet_outlined, size: 60, color: AppColors.textMuted),
+                              Icon(
+                                Icons.account_balance_wallet_outlined,
+                                size: 60,
+                                color: AppColors.textMuted,
+                              ),
                               SizedBox(height: 12),
                               Text(
                                 'No investment records found',
@@ -240,7 +258,10 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                               SizedBox(height: 10),
                               ElevatedButton.icon(
                                 onPressed: () {
-                                  Navigator.pushNamed(context, '/add_investment').then((_) => _loadInvestments());
+                                  Navigator.pushNamed(
+                                    context,
+                                    '/add_investment',
+                                  ).then((_) => _loadInvestments());
                                 },
                                 icon: Icon(Icons.add_rounded),
                                 label: Text('Add Investment / Expense'),
@@ -252,10 +273,15 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                           onRefresh: _loadInvestments,
                           color: AppColors.primary,
                           child: ListView.builder(
-                            padding: EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 14,
+                            ),
                             itemCount: _filteredInvestments.length,
                             itemBuilder: (context, index) {
-                              return _buildInvestmentCard(_filteredInvestments[index]);
+                              return _buildInvestmentCard(
+                                _filteredInvestments[index],
+                              );
                             },
                           ),
                         ),
@@ -265,13 +291,18 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
     );
   }
 
-  Widget _buildSummaryCard(String label, String value, Color color, IconData icon) {
+  Widget _buildSummaryCard(
+    String label,
+    String value,
+    Color color,
+    IconData icon,
+  ) {
     return Container(
       padding: EdgeInsets.symmetric(vertical: 12, horizontal: 12),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.08),
+        color: color.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withOpacity(0.18)),
+        border: Border.all(color: color.withValues(alpha: 0.18)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -283,7 +314,11 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
               Expanded(
                 child: Text(
                   label,
-                  style: TextStyle(fontSize: 11, color: AppColors.textSecondary, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -293,7 +328,11 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
           SizedBox(height: 6),
           Text(
             value,
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.bold,
+              color: AppColors.textPrimary,
+            ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -331,7 +370,8 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
   Widget _buildInvestmentCard(Investment investment) {
     final typeColor = _getTypeColor(investment.type);
     final typeIcon = _getTypeIcon(investment.type);
-    final dateStr = "${investment.date.day}/${investment.date.month}/${investment.date.year}";
+    final dateStr =
+        "${investment.date.day}/${investment.date.month}/${investment.date.year}";
 
     return Container(
       margin: EdgeInsets.only(bottom: 10),
@@ -341,7 +381,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
         border: Border.all(color: AppColors.cardBorder),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.02),
+            color: Colors.black.withValues(alpha: 0.02),
             blurRadius: 4,
             offset: Offset(0, 2),
           ),
@@ -354,7 +394,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
             Container(
               padding: EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: typeColor.withOpacity(0.12),
+                color: typeColor.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Icon(typeIcon, color: typeColor, size: 20),
@@ -377,9 +417,12 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                         ),
                       ),
                       Container(
-                        padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
-                          color: typeColor.withOpacity(0.12),
+                          color: typeColor.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
@@ -396,7 +439,10 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                   SizedBox(height: 4),
                   Text(
                     'Date: $dateStr',
-                    style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: AppColors.textSecondary,
+                    ),
                   ),
                 ],
               ),
@@ -414,7 +460,11 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                   ),
                 ),
                 IconButton(
-                  icon: Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.danger),
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    size: 18,
+                    color: AppColors.danger,
+                  ),
                   onPressed: () => _deleteInvestment(investment),
                   padding: EdgeInsets.zero,
                   constraints: BoxConstraints(),

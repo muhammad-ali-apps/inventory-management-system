@@ -37,7 +37,7 @@ class ProductRepository {
     return null;
   }
 
-  // Find product by Barcode or SKU for fast POS scanning
+  // Find product by Barcode or SKU (checks main product + sellable variants)
   Future<Product?> getProductByBarcodeOrSku(String code) async {
     if (code.trim().isEmpty) return null;
     Database db = await dbHelper.database;
@@ -50,6 +50,21 @@ class ProductRepository {
     );
     if (maps.isNotEmpty) {
       return Product.fromMap(maps.first);
+    }
+
+    // Fallback: lookup variant-level barcode/SKU
+    final variantMatches = await db.rawQuery(
+      '''
+      SELECT p.*
+      FROM products p
+      INNER JOIN product_variants pv ON pv.product_id = p.id
+      WHERE pv.barcode = ? OR pv.sku = ?
+      LIMIT 1
+    ''',
+      [trimmed, trimmed],
+    );
+    if (variantMatches.isNotEmpty) {
+      return Product.fromMap(variantMatches.first);
     }
     return null;
   }
@@ -65,9 +80,19 @@ class ProductRepository {
     );
   }
 
-  // Delete product
+  // Delete product (cleans up compatibility mappings & variants)
   Future<int> deleteProduct(int id) async {
     Database db = await dbHelper.database;
+    await db.delete(
+      'product_compatibility',
+      where: 'product_id = ?',
+      whereArgs: [id],
+    );
+    await db.delete(
+      'product_variants',
+      where: 'product_id = ?',
+      whereArgs: [id],
+    );
     return await db.delete('products', where: 'id = ?', whereArgs: [id]);
   }
 

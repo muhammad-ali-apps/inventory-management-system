@@ -122,7 +122,9 @@ class _ShopSettingsDialogState extends State<ShopSettingsDialog> {
             ),
             backgroundColor: AppColors.success,
             behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
           ),
         );
       }
@@ -150,7 +152,9 @@ class _ShopSettingsDialogState extends State<ShopSettingsDialog> {
                 (parts[1].isNotEmpty ? parts[1][0] : ''))
             .toUpperCase();
       }
-      return name.length >= 2 ? name.substring(0, 2).toUpperCase() : name.toUpperCase();
+      return name.length >= 2
+          ? name.substring(0, 2).toUpperCase()
+          : name.toUpperCase();
     }();
 
     return Dialog(
@@ -178,7 +182,11 @@ class _ShopSettingsDialogState extends State<ShopSettingsDialog> {
                       color: AppColors.primary,
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: Icon(Icons.storefront_rounded, color: Colors.white, size: 20),
+                    child: Icon(
+                      Icons.storefront_rounded,
+                      color: Colors.white,
+                      size: 20,
+                    ),
                   ),
                   SizedBox(width: 14),
                   Expanded(
@@ -248,18 +256,23 @@ class _ShopSettingsDialogState extends State<ShopSettingsDialog> {
                               height: 64,
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: AppColors.cardBorder, width: 1.5),
+                                border: Border.all(
+                                  color: AppColors.cardBorder,
+                                  width: 1.5,
+                                ),
                                 color: Colors.white,
                                 boxShadow: [
                                   BoxShadow(
-                                    color: Colors.black.withOpacity(0.04),
+                                    color: Colors.black.withValues(alpha: 0.04),
                                     blurRadius: 8,
                                     offset: Offset(0, 2),
                                   ),
                                 ],
                               ),
                               clipBehavior: Clip.antiAlias,
-                              child: _pendingLogoBytes != null && _pendingLogoBytes!.isNotEmpty
+                              child:
+                                  _pendingLogoBytes != null &&
+                                      _pendingLogoBytes!.isNotEmpty
                                   ? Image.memory(
                                       _pendingLogoBytes!,
                                       fit: BoxFit.cover,
@@ -267,7 +280,10 @@ class _ShopSettingsDialogState extends State<ShopSettingsDialog> {
                                   : Container(
                                       decoration: BoxDecoration(
                                         gradient: LinearGradient(
-                                          colors: [Color(0xFF6366F1), Color(0xFF4F46E5)],
+                                          colors: [
+                                            Color(0xFF6366F1),
+                                            Color(0xFF4F46E5),
+                                          ],
                                           begin: Alignment.topLeft,
                                           end: Alignment.bottomRight,
                                         ),
@@ -295,27 +311,52 @@ class _ShopSettingsDialogState extends State<ShopSettingsDialog> {
                                     children: [
                                       ElevatedButton.icon(
                                         onPressed: _pickLogo,
-                                        icon: Icon(Icons.upload_rounded, size: 16),
+                                        icon: Icon(
+                                          Icons.upload_rounded,
+                                          size: 16,
+                                        ),
                                         label: Text(
-                                          _pendingLogoBytes != null ? 'Change Logo' : 'Upload Logo',
+                                          _pendingLogoBytes != null
+                                              ? 'Change Logo'
+                                              : 'Upload Logo',
                                           style: TextStyle(fontSize: 12),
                                         ),
                                         style: ElevatedButton.styleFrom(
                                           backgroundColor: AppColors.primary,
                                           foregroundColor: Colors.white,
-                                          padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                          padding: EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 8,
+                                          ),
                                           visualDensity: VisualDensity.compact,
                                         ),
                                       ),
                                       if (_pendingLogoBytes != null)
                                         OutlinedButton.icon(
                                           onPressed: _removeLogo,
-                                          icon: Icon(Icons.delete_outline_rounded, size: 16, color: AppColors.danger),
-                                          label: Text('Remove', style: TextStyle(color: AppColors.danger, fontSize: 12)),
+                                          icon: Icon(
+                                            Icons.delete_outline_rounded,
+                                            size: 16,
+                                            color: AppColors.danger,
+                                          ),
+                                          label: Text(
+                                            'Remove',
+                                            style: TextStyle(
+                                              color: AppColors.danger,
+                                              fontSize: 12,
+                                            ),
+                                          ),
                                           style: OutlinedButton.styleFrom(
-                                            side: BorderSide(color: AppColors.danger.withOpacity(0.4)),
-                                            padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                            visualDensity: VisualDensity.compact,
+                                            side: BorderSide(
+                                              color: AppColors.danger
+                                                  .withValues(alpha: 0.4),
+                                            ),
+                                            padding: EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 8,
+                                            ),
+                                            visualDensity:
+                                                VisualDensity.compact,
                                           ),
                                         ),
                                     ],
@@ -323,7 +364,10 @@ class _ShopSettingsDialogState extends State<ShopSettingsDialog> {
                                   SizedBox(height: 6),
                                   Text(
                                     'PNG, JPG, JPEG • Displays on invoices, topbar & sidebar',
-                                    style: TextStyle(fontSize: 10.5, color: AppColors.textMuted),
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: AppColors.textMuted,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -349,7 +393,11 @@ class _ShopSettingsDialogState extends State<ShopSettingsDialog> {
                       // Business Name Field
                       Text(
                         'Store / Business Name *',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
                       SizedBox(height: 6),
                       TextFormField(
@@ -357,8 +405,15 @@ class _ShopSettingsDialogState extends State<ShopSettingsDialog> {
                         onChanged: (_) => setState(() {}),
                         decoration: InputDecoration(
                           hintText: 'e.g. Salar Mobile or Your Business Name',
-                          prefixIcon: Icon(Icons.business_rounded, size: 18, color: AppColors.primary),
-                          contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          prefixIcon: Icon(
+                            Icons.business_rounded,
+                            size: 18,
+                            color: AppColors.primary,
+                          ),
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
                         ),
                         validator: (value) {
                           if (value == null || value.trim().isEmpty) {
@@ -373,15 +428,26 @@ class _ShopSettingsDialogState extends State<ShopSettingsDialog> {
                       // Tagline Field
                       Text(
                         'Tagline / Subtitle',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
                       SizedBox(height: 6),
                       TextFormField(
                         controller: _taglineController,
                         decoration: InputDecoration(
                           hintText: 'e.g. POS & Inventory Management System',
-                          prefixIcon: Icon(Icons.subtitles_rounded, size: 18, color: AppColors.primary),
-                          contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          prefixIcon: Icon(
+                            Icons.subtitles_rounded,
+                            size: 18,
+                            color: AppColors.primary,
+                          ),
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
                         ),
                       ),
 
@@ -390,16 +456,28 @@ class _ShopSettingsDialogState extends State<ShopSettingsDialog> {
                       // Shop Address Field
                       Text(
                         'Shop / Store Address (Printed on Invoices)',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
                       SizedBox(height: 6),
                       TextFormField(
                         controller: _addressController,
                         maxLines: 2,
                         decoration: InputDecoration(
-                          hintText: 'e.g. Main Commercial Center, Plaza #12, City',
-                          prefixIcon: Icon(Icons.location_on_outlined, size: 18, color: AppColors.primary),
-                          contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          hintText:
+                              'e.g. Main Commercial Center, Plaza #12, City',
+                          prefixIcon: Icon(
+                            Icons.location_on_outlined,
+                            size: 18,
+                            color: AppColors.primary,
+                          ),
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
                         ),
                       ),
 
@@ -408,15 +486,26 @@ class _ShopSettingsDialogState extends State<ShopSettingsDialog> {
                       // Phone / WhatsApp Number Field
                       Text(
                         'Phone / WhatsApp (Printed on Invoices)',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
                       SizedBox(height: 6),
                       TextFormField(
                         controller: _phoneController,
                         decoration: InputDecoration(
                           hintText: 'e.g. +92 300 0000000',
-                          prefixIcon: Icon(Icons.phone_rounded, size: 18, color: AppColors.primary),
-                          contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          prefixIcon: Icon(
+                            Icons.phone_rounded,
+                            size: 18,
+                            color: AppColors.primary,
+                          ),
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
                         ),
                       ),
                     ],
@@ -434,13 +523,23 @@ class _ShopSettingsDialogState extends State<ShopSettingsDialog> {
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   OutlinedButton(
-                    onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+                    onPressed: _isSaving
+                        ? null
+                        : () => Navigator.of(context).pop(),
                     style: OutlinedButton.styleFrom(
-                      padding: EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 12,
+                      ),
                       side: BorderSide(color: AppColors.cardBorder),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
                     ),
-                    child: Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
+                    child: Text(
+                      'Cancel',
+                      style: TextStyle(color: AppColors.textSecondary),
+                    ),
                   ),
                   SizedBox(width: 12),
                   ElevatedButton.icon(
@@ -449,15 +548,23 @@ class _ShopSettingsDialogState extends State<ShopSettingsDialog> {
                         ? SizedBox(
                             width: 16,
                             height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
                           )
                         : Icon(Icons.save_rounded, size: 18),
                     label: Text(_isSaving ? 'Saving...' : 'Save Changes'),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primary,
                       foregroundColor: Colors.white,
-                      padding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
                     ),
                   ),
                 ],

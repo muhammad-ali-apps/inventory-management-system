@@ -7,6 +7,8 @@ import '../utils/constants.dart';
 import '../widgets/responsive_scaffold.dart';
 
 class AddInvestmentScreen extends StatefulWidget {
+  const AddInvestmentScreen({super.key});
+
   @override
   _AddInvestmentScreenState createState() => _AddInvestmentScreenState();
 }
@@ -73,7 +75,7 @@ class _AddInvestmentScreenState extends State<AddInvestmentScreen> {
 
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('✅ Investment / expense logged successfully'),
+            content: Text('Expense / capital entry saved.'),
             backgroundColor: AppColors.secondary,
           ),
         );
@@ -81,7 +83,10 @@ class _AddInvestmentScreenState extends State<AddInvestmentScreen> {
         Navigator.pop(context);
       } catch (e) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('❌ Error: $e'), backgroundColor: AppColors.danger),
+          SnackBar(
+            content: Text('Could not save entry: $e'),
+            backgroundColor: AppColors.danger,
+          ),
         );
       } finally {
         setState(() => _isSaving = false);
@@ -131,16 +136,22 @@ class _AddInvestmentScreenState extends State<AddInvestmentScreen> {
                       children: [
                         Text(
                           'Entry Details',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.textPrimary,
+                          ),
                         ),
                         SizedBox(height: 16),
                         DropdownButtonFormField<String>(
-                          value: _selectedType,
+                          initialValue: _selectedType,
                           decoration: InputDecoration(
                             labelText: 'Investment / Expense Type *',
                             prefixIcon: Icon(Icons.category_rounded),
                           ),
-                          items: ['product_purchase', 'expense', 'other'].map((type) {
+                          items: ['product_purchase', 'expense', 'other'].map((
+                            type,
+                          ) {
                             return DropdownMenuItem(
                               value: type,
                               child: Text(_getTypeLabel(type)),
@@ -155,7 +166,7 @@ class _AddInvestmentScreenState extends State<AddInvestmentScreen> {
                         SizedBox(height: 14),
                         if (_selectedType == 'product_purchase') ...[
                           DropdownButtonFormField<Product>(
-                            value: _selectedProduct,
+                            initialValue: _selectedProduct,
                             decoration: InputDecoration(
                               labelText: 'Target Product in Catalog *',
                               prefixIcon: Icon(Icons.shopping_bag_rounded),
@@ -163,7 +174,9 @@ class _AddInvestmentScreenState extends State<AddInvestmentScreen> {
                             items: _products.map((product) {
                               return DropdownMenuItem(
                                 value: product,
-                                child: Text('${product.name} (In stock: ${product.currentQuantity})'),
+                                child: Text(
+                                  '${product.name} (In stock: ${product.currentQuantity})',
+                                ),
                               );
                             }).toList(),
                             onChanged: (product) {
@@ -172,7 +185,9 @@ class _AddInvestmentScreenState extends State<AddInvestmentScreen> {
                               });
                             },
                             validator: _selectedType == 'product_purchase'
-                                ? (value) => value == null ? 'Please select target product' : null
+                                ? (value) => value == null
+                                      ? 'Please select target product'
+                                      : null
                                 : null,
                           ),
                           SizedBox(height: 14),
@@ -181,7 +196,8 @@ class _AddInvestmentScreenState extends State<AddInvestmentScreen> {
                           controller: _descController,
                           decoration: InputDecoration(
                             labelText: 'Description / Purpose *',
-                            hintText: 'e.g. Purchased 10 units iPhone 13 from Supplier X',
+                            hintText:
+                                'e.g. Purchased 10 units iPhone 13 from Supplier X',
                             prefixIcon: Icon(Icons.description_rounded),
                           ),
                           validator: (value) {
@@ -201,9 +217,11 @@ class _AddInvestmentScreenState extends State<AddInvestmentScreen> {
                           ),
                           keyboardType: TextInputType.number,
                           validator: (value) {
-                            if (value == null || value.isEmpty) return 'Please enter amount';
+                            if (value == null || value.isEmpty)
+                              return 'Please enter amount';
                             final amt = double.tryParse(value);
-                            if (amt == null || amt <= 0) return 'Enter a valid amount';
+                            if (amt == null || amt <= 0)
+                              return 'Enter a valid amount';
                             return null;
                           },
                         ),
@@ -212,7 +230,8 @@ class _AddInvestmentScreenState extends State<AddInvestmentScreen> {
                           controller: _notesController,
                           decoration: InputDecoration(
                             labelText: 'Notes / Supplier Reference (Optional)',
-                            hintText: 'Receipt number, payment channel, vendor name...',
+                            hintText:
+                                'Receipt number, payment channel, vendor name...',
                             prefixIcon: Icon(Icons.note_alt_rounded),
                           ),
                           maxLines: 2,
@@ -232,7 +251,11 @@ class _AddInvestmentScreenState extends State<AddInvestmentScreen> {
                     ),
                     child: Row(
                       children: [
-                        Icon(Icons.calendar_today_rounded, size: 18, color: AppColors.primary),
+                        Icon(
+                          Icons.calendar_today_rounded,
+                          size: 18,
+                          color: AppColors.primary,
+                        ),
                         SizedBox(width: 10),
                         Text(
                           'Entry Date: ${now.day}/${now.month}/${now.year}',
@@ -245,7 +268,10 @@ class _AddInvestmentScreenState extends State<AddInvestmentScreen> {
                         Spacer(),
                         Text(
                           'Offline SQLite Protected',
-                          style: TextStyle(fontSize: 11, color: AppColors.textMuted),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: AppColors.textMuted,
+                          ),
                         ),
                       ],
                     ),
@@ -262,17 +288,27 @@ class _AddInvestmentScreenState extends State<AddInvestmentScreen> {
                           ? SizedBox(
                               width: 20,
                               height: 20,
-                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2,
+                              ),
                             )
                           : Icon(Icons.check_circle_rounded),
                       label: Text(
-                        _isSaving ? 'Logging Entry...' : 'SAVE INVESTMENT / EXPENSE',
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                        _isSaving
+                            ? 'Logging Entry...'
+                            : 'SAVE INVESTMENT / EXPENSE',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.primary,
                         foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
                       ),
                     ),
                   ),

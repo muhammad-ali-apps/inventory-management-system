@@ -5,6 +5,8 @@ import '../utils/constants.dart';
 import '../widgets/responsive_scaffold.dart';
 
 class InStocksScreen extends StatefulWidget {
+  const InStocksScreen({super.key});
+
   @override
   _InStocksScreenState createState() => _InStocksScreenState();
 }
@@ -28,7 +30,9 @@ class _InStocksScreenState extends State<InStocksScreen> {
     try {
       final allProducts = await _productRepo.getAllProducts();
 
-      final inStock = allProducts.where((product) => product.currentQuantity > 0).toList();
+      final inStock = allProducts
+          .where((product) => product.currentQuantity > 0)
+          .toList();
 
       final normalStock = inStock.where((product) {
         return product.currentQuantity >= product.minStockLevel &&
@@ -39,7 +43,9 @@ class _InStocksScreenState extends State<InStocksScreen> {
         return product.currentQuantity > product.maxStockLevel;
       }).toList();
 
-      normalStock.sort((a, b) => b.currentQuantity.compareTo(a.currentQuantity));
+      normalStock.sort(
+        (a, b) => b.currentQuantity.compareTo(a.currentQuantity),
+      );
       overStock.sort((a, b) => b.currentQuantity.compareTo(a.currentQuantity));
 
       setState(() {
@@ -58,7 +64,9 @@ class _InStocksScreenState extends State<InStocksScreen> {
     if (_searchQuery.isEmpty) return products;
     return products.where((product) {
       return product.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          (product.category?.toLowerCase() ?? '').contains(_searchQuery.toLowerCase());
+          (product.category?.toLowerCase() ?? '').contains(
+            _searchQuery.toLowerCase(),
+          );
     }).toList();
   }
 
@@ -84,7 +92,10 @@ class _InStocksScreenState extends State<InStocksScreen> {
       ],
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () {
-          Navigator.pushNamed(context, '/add_product').then((_) => _loadInStockProducts());
+          Navigator.pushNamed(
+            context,
+            '/add_product',
+          ).then((_) => _loadInStockProducts());
         },
         icon: Icon(Icons.add_rounded),
         label: Text('Add Stock'),
@@ -142,9 +153,13 @@ class _InStocksScreenState extends State<InStocksScreen> {
                       TextField(
                         onChanged: (val) => setState(() => _searchQuery = val),
                         decoration: InputDecoration(
-                          hintText: 'Search active stock by product name or category...',
+                          hintText:
+                              'Search active stock by product name or category...',
                           prefixIcon: Icon(Icons.search_rounded),
-                          contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
                         ),
                       ),
                     ],
@@ -159,7 +174,11 @@ class _InStocksScreenState extends State<InStocksScreen> {
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.inventory_2_outlined, size: 60, color: AppColors.textMuted),
+                              Icon(
+                                Icons.inventory_2_outlined,
+                                size: 60,
+                                color: AppColors.textMuted,
+                              ),
                               SizedBox(height: 12),
                               Text(
                                 'No In-Stock Products',
@@ -172,7 +191,10 @@ class _InStocksScreenState extends State<InStocksScreen> {
                               SizedBox(height: 6),
                               Text(
                                 'All products have 0 quantity or none have been added yet.',
-                                style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                                style: TextStyle(
+                                  color: AppColors.textMuted,
+                                  fontSize: 12,
+                                ),
                               ),
                             ],
                           ),
@@ -181,15 +203,22 @@ class _InStocksScreenState extends State<InStocksScreen> {
                           onRefresh: _loadInStockProducts,
                           color: AppColors.primary,
                           child: ListView(
-                            padding: EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 14,
+                            ),
                             children: [
                               if (filteredNormal.isNotEmpty) ...[
                                 Row(
                                   children: [
-                                    Icon(Icons.check_circle_rounded, color: AppColors.success, size: 18),
+                                    Icon(
+                                      Icons.check_circle_rounded,
+                                      color: AppColors.success,
+                                      size: 18,
+                                    ),
                                     SizedBox(width: 8),
                                     Text(
-                                      'Optimal & Normal Stock (${filteredNormal.length})',
+                                      'Normal Stock (${filteredNormal.length})',
                                       style: TextStyle(
                                         fontSize: 15,
                                         fontWeight: FontWeight.bold,
@@ -199,14 +228,20 @@ class _InStocksScreenState extends State<InStocksScreen> {
                                   ],
                                 ),
                                 SizedBox(height: 8),
-                                ...filteredNormal.map((p) => _buildInStockProductCard(p, false)),
+                                ...filteredNormal.map(
+                                  (p) => _buildInStockProductCard(p, false),
+                                ),
                                 SizedBox(height: 18),
                               ],
 
                               if (filteredOver.isNotEmpty) ...[
                                 Row(
                                   children: [
-                                    Icon(Icons.warning_amber_rounded, color: AppColors.warning, size: 18),
+                                    Icon(
+                                      Icons.warning_amber_rounded,
+                                      color: AppColors.warning,
+                                      size: 18,
+                                    ),
                                     SizedBox(width: 8),
                                     Text(
                                       'Over Stock Notice (${filteredOver.length})',
@@ -219,7 +254,9 @@ class _InStocksScreenState extends State<InStocksScreen> {
                                   ],
                                 ),
                                 SizedBox(height: 8),
-                                ...filteredOver.map((p) => _buildInStockProductCard(p, true)),
+                                ...filteredOver.map(
+                                  (p) => _buildInStockProductCard(p, true),
+                                ),
                               ],
                             ],
                           ),
@@ -230,13 +267,18 @@ class _InStocksScreenState extends State<InStocksScreen> {
     );
   }
 
-  Widget _buildSummaryBox(String label, String value, Color color, IconData icon) {
+  Widget _buildSummaryBox(
+    String label,
+    String value,
+    Color color,
+    IconData icon,
+  ) {
     return Container(
       padding: EdgeInsets.symmetric(vertical: 10, horizontal: 10),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.08),
+        color: color.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withOpacity(0.18)),
+        border: Border.all(color: color.withValues(alpha: 0.18)),
       ),
       child: Column(
         children: [
@@ -276,7 +318,7 @@ class _InStocksScreenState extends State<InStocksScreen> {
         border: Border.all(color: AppColors.cardBorder),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.02),
+            color: Colors.black.withValues(alpha: 0.02),
             blurRadius: 4,
             offset: Offset(0, 2),
           ),
@@ -289,11 +331,13 @@ class _InStocksScreenState extends State<InStocksScreen> {
             Container(
               padding: EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: statusColor.withOpacity(0.12),
+                color: statusColor.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Icon(
-                isOverStock ? Icons.inventory_2_rounded : Icons.check_circle_outline_rounded,
+                isOverStock
+                    ? Icons.inventory_2_rounded
+                    : Icons.check_circle_outline_rounded,
                 color: statusColor,
                 size: 20,
               ),
@@ -316,9 +360,12 @@ class _InStocksScreenState extends State<InStocksScreen> {
                         ),
                       ),
                       Container(
-                        padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
-                          color: statusColor.withOpacity(0.12),
+                          color: statusColor.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
@@ -335,7 +382,10 @@ class _InStocksScreenState extends State<InStocksScreen> {
                   SizedBox(height: 4),
                   Text(
                     'Available: ${product.currentQuantity} units • Min: ${product.minStockLevel} | Max: ${product.maxStockLevel}',
-                    style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
                   ),
                   SizedBox(height: 2),
                   Text(

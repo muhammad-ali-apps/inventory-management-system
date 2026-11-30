@@ -185,7 +185,10 @@ class ShopProfileService extends ChangeNotifier {
         height: size,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(borderRadius),
-          border: Border.all(color: Colors.white.withOpacity(0.25), width: 1.5),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.25),
+            width: 1.5,
+          ),
           boxShadow: shadow != null ? [shadow] : null,
           color: Colors.white,
         ),
@@ -195,7 +198,8 @@ class ShopProfileService extends ChangeNotifier {
           width: size,
           height: size,
           fit: BoxFit.cover,
-          errorBuilder: (context, error, stackTrace) => _buildInitialsFallback(size, borderRadius, shadow: shadow),
+          errorBuilder: (context, error, stackTrace) =>
+              _buildInitialsFallback(size, borderRadius, shadow: shadow),
         ),
       );
     }
@@ -203,7 +207,11 @@ class ShopProfileService extends ChangeNotifier {
     return _buildInitialsFallback(size, borderRadius, shadow: shadow);
   }
 
-  Widget _buildInitialsFallback(double size, double borderRadius, {BoxShadow? shadow}) {
+  Widget _buildInitialsFallback(
+    double size,
+    double borderRadius, {
+    BoxShadow? shadow,
+  }) {
     return Container(
       width: size,
       height: size,

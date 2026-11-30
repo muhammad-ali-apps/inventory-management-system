@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'cart_item_model.dart';
 
 class Sale {
@@ -50,10 +49,10 @@ class Sale {
     this.customerAddress,
     this.itemsJson,
     this.isReturned = 0,
-  })  : subtotal = subtotal ?? totalAmount,
-        paidAmount = paidAmount ?? totalAmount,
-        dueAmount = dueAmount ?? 0.0,
-        saleDate = saleDate ?? DateTime.now();
+  }) : subtotal = subtotal ?? totalAmount,
+       paidAmount = paidAmount ?? totalAmount,
+       dueAmount = dueAmount ?? 0.0,
+       saleDate = saleDate ?? DateTime.now();
 
   List<CartItem> get cartItems {
     return CartItem.decodeList(itemsJson);
@@ -101,16 +100,24 @@ class Sale {
       quantity: (map['quantity'] as num?)?.toInt() ?? 1,
       unitPrice: (map['unit_price'] as num?)?.toDouble() ?? 0.0,
       buyingPrice: (map['buying_price'] as num?)?.toDouble() ?? 0.0,
-      subtotal: (map['subtotal'] as num?)?.toDouble() ?? (map['total_amount'] as num?)?.toDouble() ?? 0.0,
+      subtotal:
+          (map['subtotal'] as num?)?.toDouble() ??
+          (map['total_amount'] as num?)?.toDouble() ??
+          0.0,
       discount: (map['discount'] as num?)?.toDouble() ?? 0.0,
       tax: (map['tax'] as num?)?.toDouble() ?? 0.0,
       totalAmount: (map['total_amount'] as num?)?.toDouble() ?? 0.0,
-      paidAmount: (map['paid_amount'] as num?)?.toDouble() ?? (map['total_amount'] as num?)?.toDouble() ?? 0.0,
+      paidAmount:
+          (map['paid_amount'] as num?)?.toDouble() ??
+          (map['total_amount'] as num?)?.toDouble() ??
+          0.0,
       dueAmount: (map['due_amount'] as num?)?.toDouble() ?? 0.0,
       profit: (map['profit'] as num?)?.toDouble() ?? 0.0,
       paymentMethod: map['payment_method'] ?? 'Cash',
       paymentStatus: map['payment_status'] ?? 'Paid',
-      saleDate: map['sale_date'] != null ? DateTime.parse(map['sale_date']) : DateTime.now(),
+      saleDate: map['sale_date'] != null
+          ? DateTime.parse(map['sale_date'])
+          : DateTime.now(),
       customerName: map['customer_name'],
       customerPhone: map['customer_phone'],
       customerAddress: map['customer_address'],

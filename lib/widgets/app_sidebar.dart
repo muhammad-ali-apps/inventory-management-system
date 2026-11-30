@@ -30,12 +30,13 @@ class AppSidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sidebarWidth = 280.0;
+    const double sidebarWidth = 272.0;
     final profile = ShopProfileService();
 
     return AnimatedBuilder(
       animation: profile,
       builder: (context, _) {
+        const String businessShortName = 'Accessories';
         return Container(
           width: sidebarWidth,
           height: double.infinity,
@@ -44,15 +45,18 @@ class AppSidebar extends StatelessWidget {
             boxShadow: isPermanent
                 ? [
                     BoxShadow(
-                      color: Colors.black.withOpacity(0.08),
-                      blurRadius: 10,
-                      offset: Offset(2, 0),
+                      color: const Color(0xFF060E1A).withValues(alpha: 0.14),
+                      blurRadius: 16,
+                      offset: const Offset(2, 0),
                     ),
                   ]
                 : null,
             border: isPermanent
-                ? Border(
-                    right: BorderSide(color: Color(0xFF1E293B), width: 1),
+                ? const Border(
+                    right: BorderSide(
+                      color: AppColors.sidebarDivider,
+                      width: 1,
+                    ),
                   )
                 : null,
           ),
@@ -62,136 +66,137 @@ class AppSidebar extends StatelessWidget {
                 // Brand Header with Live Store Name & Logo
                 _buildBrandHeader(context, profile),
 
-            Divider(color: Color(0xFF1E293B), height: 1),
+                const Divider(color: AppColors.sidebarDivider, height: 1),
 
-            // Navigation Menu List
-            Expanded(
-              child: ListView(
-                padding: EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-                children: [
-                  _buildSectionHeader('CORE DASHBOARD'),
-                  _buildNavItem(
-                    context: context,
-                    icon: Icons.dashboard_rounded,
-                    title: 'Dashboard',
-                    subtitle: 'Business Overview & KPIs',
-                    route: '/',
-                  ),
+                // Navigation Menu List
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 16,
+                    ),
+                    children: [
+                      _buildSectionHeader('OVERVIEW'),
+                      _buildNavItem(
+                        context: context,
+                        icon: Icons.grid_view_rounded,
+                        title: 'Dashboard',
+                        subtitle: 'Business Overview & KPIs',
+                        route: '/',
+                      ),
 
-                  SizedBox(height: 16),
-                  _buildSectionHeader('INVENTORY & SALES'),
-                  _buildNavItem(
-                    context: context,
-                    icon: Icons.point_of_sale_rounded,
-                    title: 'POS Counter',
-                    subtitle: 'Fast Sale, Barcode & Cart',
-                    route: '/add_sale',
-                    highlightColor: AppColors.success,
-                  ),
-                  _buildNavItem(
-                    context: context,
-                    icon: Icons.inventory_2_rounded,
-                    title: 'Products & Stock',
-                    subtitle: 'Catalog, SKU & Barcodes',
-                    route: '/products',
-                  ),
-                  _buildNavItem(
-                    context: context,
-                    icon: Icons.receipt_long_rounded,
-                    title: 'Sales & Invoices',
-                    subtitle: 'Billing, Receipts & Returns',
-                    route: '/sales',
-                  ),
-                  _buildNavItem(
-                    context: context,
-                    icon: Icons.shopping_bag_rounded,
-                    title: 'Purchases & Vendors',
-                    subtitle: 'Stock Inward & Payables',
-                    route: '/purchases',
-                  ),
-                  _buildNavItem(
-                    context: context,
-                    icon: Icons.people_rounded,
-                    title: 'Customers & Udhaar',
-                    subtitle: 'Khata, Vasooli & Reminders',
-                    route: '/customers',
-                  ),
-                  _buildNavItem(
-                    context: context,
-                    icon: Icons.account_balance_wallet_rounded,
-                    title: 'Investments & Expenses',
-                    subtitle: 'Capital & Operating Expenses',
-                    route: '/investments',
-                  ),
-                  _buildNavItem(
-                    context: context,
-                    icon: Icons.insert_chart_rounded,
-                    title: 'Reports & Analytics',
-                    subtitle: 'Profit, Excel/CSV & PDF',
-                    route: '/reports',
-                  ),
+                      const SizedBox(height: 18),
+                      _buildSectionHeader('OPERATIONS & SALES'),
+                      _buildNavItem(
+                        context: context,
+                        icon: Icons.point_of_sale_rounded,
+                        title: 'POS Counter',
+                        subtitle: 'Fast Billing, Barcode & Cart',
+                        route: '/add_sale',
+                        isFeaturedAction: true,
+                      ),
+                      _buildNavItem(
+                        context: context,
+                        icon: Icons.inventory_2_outlined,
+                        title: 'Products & Stock',
+                        subtitle: 'Catalog, SKU & Barcodes',
+                        route: '/products',
+                      ),
+                      _buildNavItem(
+                        context: context,
+                        icon: Icons.receipt_long_outlined,
+                        title: 'Sales & Invoices',
+                        subtitle: 'Billing, Receipts & Returns',
+                        route: '/sales',
+                      ),
+                      _buildNavItem(
+                        context: context,
+                        icon: Icons.shopping_bag_outlined,
+                        title: 'Purchases & Vendors',
+                        subtitle: 'Stock Inward & Payables',
+                        route: '/purchases',
+                      ),
+                      _buildNavItem(
+                        context: context,
+                        icon: Icons.people_outline_rounded,
+                        title: 'Customers & Udhaar',
+                        subtitle: 'Khata, Vasooli & Balances',
+                        route: '/customers',
+                      ),
+                      _buildNavItem(
+                        context: context,
+                        icon: Icons.account_balance_wallet_outlined,
+                        title: 'Investments & Expenses',
+                        subtitle: 'Capital & Operating Costs',
+                        route: '/investments',
+                      ),
+                      _buildNavItem(
+                        context: context,
+                        icon: Icons.analytics_outlined,
+                        title: 'Reports & Analytics',
+                        subtitle: 'Profit, CSV & PDF Reports',
+                        route: '/reports',
+                      ),
 
-                  SizedBox(height: 16),
-                  _buildSectionHeader('STOCK MONITORING'),
-                  _buildNavItem(
-                    context: context,
-                    icon: Icons.warning_amber_rounded,
-                    title: 'Low Stock Alerts',
-                    subtitle: 'Reorder Reminders',
-                    route: '/low_stocks',
-                    badgeColor: AppColors.danger,
-                  ),
-                  _buildNavItem(
-                    context: context,
-                    icon: Icons.check_circle_outline_rounded,
-                    title: 'In-Stock Catalog',
-                    subtitle: 'Active Stock Health',
-                    route: '/in_stocks',
-                    badgeColor: AppColors.success,
-                  ),
+                      const SizedBox(height: 18),
+                      _buildSectionHeader('STOCK MONITORING'),
+                      _buildNavItem(
+                        context: context,
+                        icon: Icons.warning_amber_rounded,
+                        title: 'Low Stock Alerts',
+                        subtitle: 'Reorder Attention List',
+                        route: '/low_stocks',
+                        badgeColor: AppColors.danger,
+                      ),
+                      _buildNavItem(
+                        context: context,
+                        icon: Icons.verified_outlined,
+                        title: 'In-Stock Catalog',
+                        subtitle: 'Healthy Inventory Items',
+                        route: '/in_stocks',
+                        badgeColor: AppColors.accent,
+                      ),
 
-                  SizedBox(height: 16),
-                  _buildSectionHeader('STORE & SETTINGS'),
-                  _buildActionItem(
-                    context: context,
-                    icon: Icons.storefront_rounded,
-                    title: 'Store & Logo Settings',
-                    subtitle: 'Change Name, Logo & Receipt',
-                    onTap: () => ShopSettingsDialog.show(context),
-                    highlightColor: Color(0xFF818CF8),
+                      const SizedBox(height: 18),
+                      _buildSectionHeader('STORE SETTINGS'),
+                      _buildActionItem(
+                        context: context,
+                        icon: Icons.storefront_outlined,
+                        title: 'Store & Logo Settings',
+                        subtitle: 'Name, Logo & Receipt Info',
+                        onTap: () => ShopSettingsDialog.show(context),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+
+                const Divider(color: AppColors.sidebarDivider, height: 1),
+
+                // Footer Status Info
+                _buildFooter(context, businessShortName),
+              ],
             ),
-
-            Divider(color: Color(0xFF1E293B), height: 1),
-
-            // Footer User / System Info
-            _buildFooter(context),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
-  },
-);
   }
 
   Widget _buildBrandHeader(BuildContext context, ShopProfileService profile) {
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+      padding: const EdgeInsets.fromLTRB(16, 18, 12, 18),
       child: Row(
         children: [
-          // Dynamic Logo / Initials Badge
           profile.buildLogoWidget(
-            size: 44,
-            borderRadius: 12,
+            size: 42,
+            borderRadius: 11,
             shadow: BoxShadow(
-              color: AppColors.primary.withOpacity(0.35),
-              blurRadius: 10,
-              offset: Offset(0, 4),
+              color: Colors.black.withValues(alpha: 0.25),
+              blurRadius: 8,
+              offset: const Offset(0, 3),
             ),
           ),
-          SizedBox(width: 12),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -199,33 +204,33 @@ class AppSidebar extends StatelessWidget {
               children: [
                 Text(
                   profile.shopName,
-                  style: TextStyle(
+                  style: const TextStyle(
                     color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
-                    letterSpacing: 0.4,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                    letterSpacing: 0.1,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                SizedBox(height: 2),
+                const SizedBox(height: 3),
                 Row(
                   children: [
                     Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: AppColors.success,
+                      width: 6,
+                      height: 6,
+                      decoration: const BoxDecoration(
+                        color: AppColors.accent,
                         shape: BoxShape.circle,
                       ),
                     ),
-                    SizedBox(width: 6),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: Text(
                         profile.shopTagline.isNotEmpty
                             ? profile.shopTagline
                             : 'POS & Inventory',
-                        style: TextStyle(
+                        style: const TextStyle(
                           color: AppColors.sidebarTextMuted,
                           fontSize: 11,
                           fontWeight: FontWeight.w500,
@@ -239,10 +244,13 @@ class AppSidebar extends StatelessWidget {
               ],
             ),
           ),
-          // Quick Store Profile Edit Button
           IconButton(
-            icon: Icon(Icons.edit_note_rounded, color: AppColors.sidebarTextMuted, size: 20),
-            tooltip: 'Change Name & Logo',
+            icon: const Icon(
+              Icons.tune_rounded,
+              color: AppColors.sidebarTextMuted,
+              size: 18,
+            ),
+            tooltip: 'Store & Logo Settings',
             splashRadius: 18,
             onPressed: () => ShopSettingsDialog.show(context),
           ),
@@ -253,14 +261,14 @@ class AppSidebar extends StatelessWidget {
 
   Widget _buildSectionHeader(String title) {
     return Padding(
-      padding: EdgeInsets.only(left: 10, bottom: 8, top: 4),
+      padding: const EdgeInsets.only(left: 10, bottom: 8, top: 2),
       child: Text(
         title,
         style: TextStyle(
-          color: Color(0xFF64748B),
+          color: AppColors.sidebarTextMuted.withValues(alpha: 0.7),
           fontSize: 10,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 1.2,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.25,
         ),
       ),
     );
@@ -273,58 +281,72 @@ class AppSidebar extends StatelessWidget {
     required String subtitle,
     required String route,
     Color? badgeColor,
-    Color? highlightColor,
+    bool isFeaturedAction = false,
   }) {
     final bool isActive = currentRoute == route;
 
-    return Container(
-      margin: EdgeInsets.symmetric(vertical: 3),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2.5),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           onTap: () => _navigateTo(context, route),
           borderRadius: BorderRadius.circular(10),
           hoverColor: AppColors.sidebarHover,
-          splashColor: AppColors.primary.withOpacity(0.2),
-          child: Container(
-            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          splashColor: AppColors.accent.withValues(alpha: 0.16),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
             decoration: BoxDecoration(
               color: isActive
-                  ? AppColors.primary.withOpacity(0.18)
-                  : (highlightColor != null
-                      ? highlightColor.withOpacity(0.08)
+                  ? AppColors.accent.withValues(alpha: 0.14)
+                  : (isFeaturedAction
+                      ? AppColors.primary.withValues(alpha: 0.12)
                       : Colors.transparent),
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
                 color: isActive
-                    ? AppColors.primary
-                    : (highlightColor != null
-                        ? highlightColor.withOpacity(0.3)
+                    ? AppColors.accent.withValues(alpha: 0.45)
+                    : (isFeaturedAction
+                        ? AppColors.accent.withValues(alpha: 0.28)
                         : Colors.transparent),
                 width: 1,
               ),
             ),
             child: Row(
               children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  width: 3,
+                  height: isActive ? 22 : 0,
+                  margin: EdgeInsets.only(right: isActive ? 8 : 0),
+                  decoration: BoxDecoration(
+                    color: AppColors.accent,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
                 Container(
-                  padding: EdgeInsets.all(7),
+                  width: 32,
+                  height: 32,
                   decoration: BoxDecoration(
                     color: isActive
                         ? AppColors.primary
-                        : (highlightColor != null
-                            ? highlightColor.withOpacity(0.2)
-                            : Color(0xFF1E293B)),
+                        : (isFeaturedAction
+                            ? AppColors.primary.withValues(alpha: 0.22)
+                            : AppColors.sidebarHover),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Icon(
                     icon,
-                    size: 18,
+                    size: 17,
                     color: isActive
                         ? Colors.white
-                        : (highlightColor ?? AppColors.sidebarText),
+                        : (isFeaturedAction
+                            ? AppColors.accent
+                            : AppColors.sidebarText.withValues(alpha: 0.85)),
                   ),
                 ),
-                SizedBox(width: 12),
+                const SizedBox(width: 11),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -334,18 +356,24 @@ class AppSidebar extends StatelessWidget {
                         style: TextStyle(
                           color: isActive
                               ? Colors.white
-                              : (highlightColor ?? AppColors.sidebarText),
+                              : (isFeaturedAction
+                                  ? const Color(0xFF5EEAD4)
+                                  : AppColors.sidebarText),
                           fontWeight:
-                              isActive ? FontWeight.bold : FontWeight.w500,
+                              isActive ? FontWeight.w700 : FontWeight.w500,
                           fontSize: 13,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      SizedBox(height: 1),
+                      const SizedBox(height: 1),
                       Text(
                         subtitle,
                         style: TextStyle(
-                          color: AppColors.sidebarTextMuted,
-                          fontSize: 10,
+                          color: isActive
+                              ? AppColors.sidebarText.withValues(alpha: 0.72)
+                              : AppColors.sidebarTextMuted,
+                          fontSize: 10.5,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -353,19 +381,10 @@ class AppSidebar extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (isActive)
+                if (badgeColor != null && !isActive)
                   Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      color: AppColors.primary,
-                      shape: BoxShape.circle,
-                    ),
-                  )
-                else if (badgeColor != null)
-                  Container(
-                    width: 8,
-                    height: 8,
+                    width: 7,
+                    height: 7,
                     decoration: BoxDecoration(
                       color: badgeColor,
                       shape: BoxShape.circle,
@@ -385,10 +404,9 @@ class AppSidebar extends StatelessWidget {
     required String title,
     required String subtitle,
     required VoidCallback onTap,
-    Color? highlightColor,
   }) {
-    return Container(
-      margin: EdgeInsets.symmetric(vertical: 3),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2.5),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -398,56 +416,46 @@ class AppSidebar extends StatelessWidget {
           },
           borderRadius: BorderRadius.circular(10),
           hoverColor: AppColors.sidebarHover,
-          splashColor: AppColors.primary.withOpacity(0.2),
+          splashColor: AppColors.accent.withValues(alpha: 0.16),
           child: Container(
-            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
             decoration: BoxDecoration(
-              color: highlightColor != null
-                  ? highlightColor.withOpacity(0.08)
-                  : Colors.transparent,
+              color: AppColors.sidebarHover.withValues(alpha: 0.55),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: highlightColor != null
-                    ? highlightColor.withOpacity(0.3)
-                    : Colors.transparent,
-                width: 1,
-              ),
+              border: Border.all(color: AppColors.sidebarDivider, width: 1),
             ),
             child: Row(
               children: [
                 Container(
-                  padding: EdgeInsets.all(7),
+                  width: 32,
+                  height: 32,
                   decoration: BoxDecoration(
-                    color: highlightColor != null
-                        ? highlightColor.withOpacity(0.2)
-                        : Color(0xFF1E293B),
+                    color: AppColors.accent.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Icon(
-                    icon,
-                    size: 18,
-                    color: highlightColor ?? AppColors.sidebarText,
-                  ),
+                  child: Icon(icon, size: 17, color: AppColors.accent),
                 ),
-                SizedBox(width: 12),
+                const SizedBox(width: 11),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         title,
-                        style: TextStyle(
-                          color: highlightColor ?? AppColors.sidebarText,
+                        style: const TextStyle(
+                          color: AppColors.sidebarText,
                           fontWeight: FontWeight.w600,
                           fontSize: 13,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      SizedBox(height: 1),
+                      const SizedBox(height: 1),
                       Text(
                         subtitle,
-                        style: TextStyle(
+                        style: const TextStyle(
                           color: AppColors.sidebarTextMuted,
-                          fontSize: 10,
+                          fontSize: 10.5,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -456,9 +464,9 @@ class AppSidebar extends StatelessWidget {
                   ),
                 ),
                 Icon(
-                  Icons.arrow_forward_ios_rounded,
-                  size: 12,
-                  color: AppColors.sidebarTextMuted.withOpacity(0.6),
+                  Icons.chevron_right_rounded,
+                  size: 16,
+                  color: AppColors.sidebarTextMuted.withValues(alpha: 0.7),
                 ),
               ],
             ),
@@ -468,29 +476,50 @@ class AppSidebar extends StatelessWidget {
     );
   }
 
-  Widget _buildFooter(BuildContext context) {
+  Widget _buildFooter(BuildContext context, String businessShortName) {
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      color: Color(0xFF0B1120),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      color: AppColors.sidebarFooterBg,
       child: Row(
         children: [
-          Icon(Icons.shield_outlined, size: 16, color: AppColors.success),
-          SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              'SQLite Offline • High Security',
-              style: TextStyle(
-                color: AppColors.sidebarTextMuted,
-                fontSize: 11,
-              ),
+          Container(
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(
+              color: AppColors.accent.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(5),
+            ),
+            child: const Icon(
+              Icons.verified_user_outlined,
+              size: 13.5,
+              color: AppColors.accent,
             ),
           ),
-          Text(
-            'v1.0',
-            style: TextStyle(
-              color: Color(0xFF64748B),
-              fontSize: 10,
-              fontWeight: FontWeight.bold,
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              '$businessShortName • SQLite Offline',
+              style: const TextStyle(
+                color: AppColors.sidebarTextMuted,
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: AppColors.sidebarHover,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: const Text(
+              'v1.0',
+              style: TextStyle(
+                color: AppColors.sidebarTextMuted,
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         ],

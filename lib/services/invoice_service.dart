@@ -5,7 +5,6 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import '../models/sale_model.dart';
-import '../models/cart_item_model.dart';
 import '../screens/invoice_preview_screen.dart';
 import 'shop_profile_service.dart';
 
@@ -102,7 +101,10 @@ class InvoiceService {
                                 height: 42,
                                 decoration: pw.BoxDecoration(
                                   borderRadius: pw.BorderRadius.circular(8),
-                                  border: pw.Border.all(color: borderColor, width: 1),
+                                  border: pw.Border.all(
+                                    color: borderColor,
+                                    width: 1,
+                                  ),
                                 ),
                                 child: pw.ClipRRect(
                                   horizontalRadius: 8,
@@ -306,26 +308,70 @@ class InvoiceService {
                           ),
                           pw.SizedBox(height: 6),
                           pw.Row(
-                            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                            mainAxisAlignment:
+                                pw.MainAxisAlignment.spaceBetween,
                             children: [
-                              pw.Text('Payment Mode:', style: pw.TextStyle(color: slateGray, fontSize: 9)),
-                              pw.Text(sale.paymentMethod, style: pw.TextStyle(color: darkNavy, fontSize: 9, fontWeight: pw.FontWeight.bold)),
+                              pw.Text(
+                                'Payment Mode:',
+                                style: pw.TextStyle(
+                                  color: slateGray,
+                                  fontSize: 9,
+                                ),
+                              ),
+                              pw.Text(
+                                sale.paymentMethod,
+                                style: pw.TextStyle(
+                                  color: darkNavy,
+                                  fontSize: 9,
+                                  fontWeight: pw.FontWeight.bold,
+                                ),
+                              ),
                             ],
                           ),
                           pw.SizedBox(height: 3),
                           pw.Row(
-                            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                            mainAxisAlignment:
+                                pw.MainAxisAlignment.spaceBetween,
                             children: [
-                              pw.Text('Total Items:', style: pw.TextStyle(color: slateGray, fontSize: 9)),
-                              pw.Text('$totalUnits Unit(s)', style: pw.TextStyle(color: darkNavy, fontSize: 9, fontWeight: pw.FontWeight.bold)),
+                              pw.Text(
+                                'Total Items:',
+                                style: pw.TextStyle(
+                                  color: slateGray,
+                                  fontSize: 9,
+                                ),
+                              ),
+                              pw.Text(
+                                '$totalUnits Unit(s)',
+                                style: pw.TextStyle(
+                                  color: darkNavy,
+                                  fontSize: 9,
+                                  fontWeight: pw.FontWeight.bold,
+                                ),
+                              ),
                             ],
                           ),
                           pw.SizedBox(height: 3),
                           pw.Row(
-                            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                            mainAxisAlignment:
+                                pw.MainAxisAlignment.spaceBetween,
                             children: [
-                              pw.Text('Status:', style: pw.TextStyle(color: slateGray, fontSize: 9)),
-                              pw.Text(sale.paymentStatus, style: pw.TextStyle(color: sale.dueAmount > 0 ? amberOrange : emeraldGreen, fontSize: 9, fontWeight: pw.FontWeight.bold)),
+                              pw.Text(
+                                'Status:',
+                                style: pw.TextStyle(
+                                  color: slateGray,
+                                  fontSize: 9,
+                                ),
+                              ),
+                              pw.Text(
+                                sale.paymentStatus,
+                                style: pw.TextStyle(
+                                  color: sale.dueAmount > 0
+                                      ? amberOrange
+                                      : emeraldGreen,
+                                  fontSize: 9,
+                                  fontWeight: pw.FontWeight.bold,
+                                ),
+                              ),
                             ],
                           ),
                         ],
@@ -339,7 +385,10 @@ class InvoiceService {
 
               // Items Table Header
               pw.Container(
-                padding: const pw.EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+                padding: const pw.EdgeInsets.symmetric(
+                  vertical: 8,
+                  horizontal: 10,
+                ),
                 decoration: pw.BoxDecoration(
                   color: darkNavy,
                   borderRadius: const pw.BorderRadius.only(
@@ -351,23 +400,61 @@ class InvoiceService {
                   children: [
                     pw.SizedBox(
                       width: 28,
-                      child: pw.Text('#', style: pw.TextStyle(color: PdfColors.white, fontSize: 9, fontWeight: pw.FontWeight.bold)),
+                      child: pw.Text(
+                        '#',
+                        style: pw.TextStyle(
+                          color: PdfColors.white,
+                          fontSize: 9,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
                     ),
                     pw.Expanded(
                       flex: 4,
-                      child: pw.Text('ITEM / PRODUCT', style: pw.TextStyle(color: PdfColors.white, fontSize: 9, fontWeight: pw.FontWeight.bold)),
+                      child: pw.Text(
+                        'ITEM / PRODUCT',
+                        style: pw.TextStyle(
+                          color: PdfColors.white,
+                          fontSize: 9,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
                     ),
                     pw.Expanded(
                       flex: 2,
-                      child: pw.Text('UNIT PRICE', textAlign: pw.TextAlign.right, style: pw.TextStyle(color: PdfColors.white, fontSize: 9, fontWeight: pw.FontWeight.bold)),
+                      child: pw.Text(
+                        'UNIT PRICE',
+                        textAlign: pw.TextAlign.right,
+                        style: pw.TextStyle(
+                          color: PdfColors.white,
+                          fontSize: 9,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
                     ),
                     pw.Expanded(
                       flex: 1,
-                      child: pw.Text('QTY', textAlign: pw.TextAlign.center, style: pw.TextStyle(color: PdfColors.white, fontSize: 9, fontWeight: pw.FontWeight.bold)),
+                      child: pw.Text(
+                        'QTY',
+                        textAlign: pw.TextAlign.center,
+                        style: pw.TextStyle(
+                          color: PdfColors.white,
+                          fontSize: 9,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
                     ),
                     pw.Expanded(
                       flex: 2,
-                      child: pw.Text('TOTAL (RS)', textAlign: pw.TextAlign.right, style: pw.TextStyle(color: PdfColors.white, fontSize: 9, fontWeight: pw.FontWeight.bold)),
+                      child: pw.Text(
+                        'TOTAL (RS)',
+                        textAlign: pw.TextAlign.right,
+                        style: pw.TextStyle(
+                          color: PdfColors.white,
+                          fontSize: 9,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -379,7 +466,10 @@ class InvoiceService {
                   final idx = entry.key + 1;
                   final item = entry.value;
                   return pw.Container(
-                    padding: const pw.EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+                    padding: const pw.EdgeInsets.symmetric(
+                      vertical: 8,
+                      horizontal: 10,
+                    ),
                     decoration: pw.BoxDecoration(
                       color: idx.isEven ? lightBg : PdfColors.white,
                       border: pw.Border(
@@ -392,30 +482,66 @@ class InvoiceService {
                       children: [
                         pw.SizedBox(
                           width: 28,
-                          child: pw.Text('$idx', style: pw.TextStyle(color: darkNavy, fontSize: 9)),
+                          child: pw.Text(
+                            '$idx',
+                            style: pw.TextStyle(color: darkNavy, fontSize: 9),
+                          ),
                         ),
                         pw.Expanded(
                           flex: 4,
                           child: pw.Column(
                             crossAxisAlignment: pw.CrossAxisAlignment.start,
                             children: [
-                              pw.Text(item.productName, style: pw.TextStyle(color: darkNavy, fontSize: 10, fontWeight: pw.FontWeight.bold)),
+                              pw.Text(
+                                item.productName,
+                                style: pw.TextStyle(
+                                  color: darkNavy,
+                                  fontSize: 10,
+                                  fontWeight: pw.FontWeight.bold,
+                                ),
+                              ),
                               if (item.sku != null && item.sku!.isNotEmpty)
-                                pw.Text('SKU: ${item.sku}', style: pw.TextStyle(color: slateGray, fontSize: 8)),
+                                pw.Text(
+                                  'SKU: ${item.sku}',
+                                  style: pw.TextStyle(
+                                    color: slateGray,
+                                    fontSize: 8,
+                                  ),
+                                ),
                             ],
                           ),
                         ),
                         pw.Expanded(
                           flex: 2,
-                          child: pw.Text('Rs ${item.unitPrice.toStringAsFixed(2)}', textAlign: pw.TextAlign.right, style: pw.TextStyle(color: slateGray, fontSize: 9)),
+                          child: pw.Text(
+                            'Rs ${item.unitPrice.toStringAsFixed(2)}',
+                            textAlign: pw.TextAlign.right,
+                            style: pw.TextStyle(color: slateGray, fontSize: 9),
+                          ),
                         ),
                         pw.Expanded(
                           flex: 1,
-                          child: pw.Text('${item.quantity} ${item.unit}', textAlign: pw.TextAlign.center, style: pw.TextStyle(color: darkNavy, fontSize: 9, fontWeight: pw.FontWeight.bold)),
+                          child: pw.Text(
+                            '${item.quantity} ${item.unit}',
+                            textAlign: pw.TextAlign.center,
+                            style: pw.TextStyle(
+                              color: darkNavy,
+                              fontSize: 9,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
                         ),
                         pw.Expanded(
                           flex: 2,
-                          child: pw.Text('Rs ${item.subtotal.toStringAsFixed(2)}', textAlign: pw.TextAlign.right, style: pw.TextStyle(color: darkNavy, fontSize: 10, fontWeight: pw.FontWeight.bold)),
+                          child: pw.Text(
+                            'Rs ${item.subtotal.toStringAsFixed(2)}',
+                            textAlign: pw.TextAlign.right,
+                            style: pw.TextStyle(
+                              color: darkNavy,
+                              fontSize: 10,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -423,7 +549,10 @@ class InvoiceService {
                 })
               else
                 pw.Container(
-                  padding: const pw.EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+                  padding: const pw.EdgeInsets.symmetric(
+                    vertical: 10,
+                    horizontal: 10,
+                  ),
                   decoration: pw.BoxDecoration(
                     color: PdfColors.white,
                     border: pw.Border(
@@ -436,23 +565,53 @@ class InvoiceService {
                     children: [
                       pw.SizedBox(
                         width: 28,
-                        child: pw.Text('1', style: pw.TextStyle(color: darkNavy, fontSize: 9)),
+                        child: pw.Text(
+                          '1',
+                          style: pw.TextStyle(color: darkNavy, fontSize: 9),
+                        ),
                       ),
                       pw.Expanded(
                         flex: 4,
-                        child: pw.Text(sale.productName, style: pw.TextStyle(color: darkNavy, fontSize: 10, fontWeight: pw.FontWeight.bold)),
+                        child: pw.Text(
+                          sale.productName,
+                          style: pw.TextStyle(
+                            color: darkNavy,
+                            fontSize: 10,
+                            fontWeight: pw.FontWeight.bold,
+                          ),
+                        ),
                       ),
                       pw.Expanded(
                         flex: 2,
-                        child: pw.Text('Rs ${sale.unitPrice.toStringAsFixed(2)}', textAlign: pw.TextAlign.right, style: pw.TextStyle(color: slateGray, fontSize: 9)),
+                        child: pw.Text(
+                          'Rs ${sale.unitPrice.toStringAsFixed(2)}',
+                          textAlign: pw.TextAlign.right,
+                          style: pw.TextStyle(color: slateGray, fontSize: 9),
+                        ),
                       ),
                       pw.Expanded(
                         flex: 1,
-                        child: pw.Text('${sale.quantity}', textAlign: pw.TextAlign.center, style: pw.TextStyle(color: darkNavy, fontSize: 9, fontWeight: pw.FontWeight.bold)),
+                        child: pw.Text(
+                          '${sale.quantity}',
+                          textAlign: pw.TextAlign.center,
+                          style: pw.TextStyle(
+                            color: darkNavy,
+                            fontSize: 9,
+                            fontWeight: pw.FontWeight.bold,
+                          ),
+                        ),
                       ),
                       pw.Expanded(
                         flex: 2,
-                        child: pw.Text('Rs ${sale.totalAmount.toStringAsFixed(2)}', textAlign: pw.TextAlign.right, style: pw.TextStyle(color: darkNavy, fontSize: 10, fontWeight: pw.FontWeight.bold)),
+                        child: pw.Text(
+                          'Rs ${sale.totalAmount.toStringAsFixed(2)}',
+                          textAlign: pw.TextAlign.right,
+                          style: pw.TextStyle(
+                            color: darkNavy,
+                            fontSize: 10,
+                            fontWeight: pw.FontWeight.bold,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -477,27 +636,63 @@ class InvoiceService {
                         pw.Row(
                           mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                           children: [
-                            pw.Text('Subtotal:', style: pw.TextStyle(color: slateGray, fontSize: 9)),
-                            pw.Text('Rs ${sale.subtotal.toStringAsFixed(2)}', style: pw.TextStyle(color: darkNavy, fontSize: 9)),
+                            pw.Text(
+                              'Subtotal:',
+                              style: pw.TextStyle(
+                                color: slateGray,
+                                fontSize: 9,
+                              ),
+                            ),
+                            pw.Text(
+                              'Rs ${sale.subtotal.toStringAsFixed(2)}',
+                              style: pw.TextStyle(color: darkNavy, fontSize: 9),
+                            ),
                           ],
                         ),
                         if (sale.discount > 0) ...[
                           pw.SizedBox(height: 3),
                           pw.Row(
-                            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                            mainAxisAlignment:
+                                pw.MainAxisAlignment.spaceBetween,
                             children: [
-                              pw.Text('Discount:', style: pw.TextStyle(color: roseRed, fontSize: 9)),
-                              pw.Text('- Rs ${sale.discount.toStringAsFixed(2)}', style: pw.TextStyle(color: roseRed, fontSize: 9, fontWeight: pw.FontWeight.bold)),
+                              pw.Text(
+                                'Discount:',
+                                style: pw.TextStyle(
+                                  color: roseRed,
+                                  fontSize: 9,
+                                ),
+                              ),
+                              pw.Text(
+                                '- Rs ${sale.discount.toStringAsFixed(2)}',
+                                style: pw.TextStyle(
+                                  color: roseRed,
+                                  fontSize: 9,
+                                  fontWeight: pw.FontWeight.bold,
+                                ),
+                              ),
                             ],
                           ),
                         ],
                         if (sale.tax > 0) ...[
                           pw.SizedBox(height: 3),
                           pw.Row(
-                            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                            mainAxisAlignment:
+                                pw.MainAxisAlignment.spaceBetween,
                             children: [
-                              pw.Text('Tax / GST:', style: pw.TextStyle(color: slateGray, fontSize: 9)),
-                              pw.Text('+ Rs ${sale.tax.toStringAsFixed(2)}', style: pw.TextStyle(color: darkNavy, fontSize: 9)),
+                              pw.Text(
+                                'Tax / GST:',
+                                style: pw.TextStyle(
+                                  color: slateGray,
+                                  fontSize: 9,
+                                ),
+                              ),
+                              pw.Text(
+                                '+ Rs ${sale.tax.toStringAsFixed(2)}',
+                                style: pw.TextStyle(
+                                  color: darkNavy,
+                                  fontSize: 9,
+                                ),
+                              ),
                             ],
                           ),
                         ],
@@ -507,25 +702,67 @@ class InvoiceService {
                         pw.Row(
                           mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                           children: [
-                            pw.Text('NET TOTAL:', style: pw.TextStyle(color: darkNavy, fontSize: 10, fontWeight: pw.FontWeight.bold)),
-                            pw.Text('Rs ${sale.totalAmount.toStringAsFixed(2)}', style: pw.TextStyle(color: primaryColor, fontSize: 13, fontWeight: pw.FontWeight.bold)),
+                            pw.Text(
+                              'NET TOTAL:',
+                              style: pw.TextStyle(
+                                color: darkNavy,
+                                fontSize: 10,
+                                fontWeight: pw.FontWeight.bold,
+                              ),
+                            ),
+                            pw.Text(
+                              'Rs ${sale.totalAmount.toStringAsFixed(2)}',
+                              style: pw.TextStyle(
+                                color: primaryColor,
+                                fontSize: 13,
+                                fontWeight: pw.FontWeight.bold,
+                              ),
+                            ),
                           ],
                         ),
                         pw.SizedBox(height: 4),
                         pw.Row(
                           mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                           children: [
-                            pw.Text('Paid Amount:', style: pw.TextStyle(color: slateGray, fontSize: 9)),
-                            pw.Text('Rs ${sale.paidAmount.toStringAsFixed(2)}', style: pw.TextStyle(color: emeraldGreen, fontSize: 9, fontWeight: pw.FontWeight.bold)),
+                            pw.Text(
+                              'Paid Amount:',
+                              style: pw.TextStyle(
+                                color: slateGray,
+                                fontSize: 9,
+                              ),
+                            ),
+                            pw.Text(
+                              'Rs ${sale.paidAmount.toStringAsFixed(2)}',
+                              style: pw.TextStyle(
+                                color: emeraldGreen,
+                                fontSize: 9,
+                                fontWeight: pw.FontWeight.bold,
+                              ),
+                            ),
                           ],
                         ),
                         if (sale.dueAmount > 0) ...[
                           pw.SizedBox(height: 3),
                           pw.Row(
-                            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                            mainAxisAlignment:
+                                pw.MainAxisAlignment.spaceBetween,
                             children: [
-                              pw.Text('Due Balance (Udhaar):', style: pw.TextStyle(color: roseRed, fontSize: 9, fontWeight: pw.FontWeight.bold)),
-                              pw.Text('Rs ${sale.dueAmount.toStringAsFixed(2)}', style: pw.TextStyle(color: roseRed, fontSize: 10, fontWeight: pw.FontWeight.bold)),
+                              pw.Text(
+                                'Due Balance (Udhaar):',
+                                style: pw.TextStyle(
+                                  color: roseRed,
+                                  fontSize: 9,
+                                  fontWeight: pw.FontWeight.bold,
+                                ),
+                              ),
+                              pw.Text(
+                                'Rs ${sale.dueAmount.toStringAsFixed(2)}',
+                                style: pw.TextStyle(
+                                  color: roseRed,
+                                  fontSize: 10,
+                                  fontWeight: pw.FontWeight.bold,
+                                ),
+                              ),
                             ],
                           ),
                         ],
@@ -555,12 +792,29 @@ class InvoiceService {
                         children: [
                           pw.Text(
                             'TERMS & CONDITIONS',
-                            style: pw.TextStyle(color: darkNavy, fontSize: 8, fontWeight: pw.FontWeight.bold),
+                            style: pw.TextStyle(
+                              color: darkNavy,
+                              fontSize: 8,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
                           ),
                           pw.SizedBox(height: 3),
-                          pw.Text('• Goods once sold cannot be returned without original cash receipt.', style: pw.TextStyle(color: slateGray, fontSize: 7)),
-                          pw.Text('• In case of Udhaar, balance must be cleared within agreed credit period.', style: pw.TextStyle(color: slateGray, fontSize: 7)),
-                          pw.Text('• Thank you for your business!', style: pw.TextStyle(color: primaryColor, fontSize: 8, fontWeight: pw.FontWeight.bold)),
+                          pw.Text(
+                            '• Goods once sold cannot be returned without original cash receipt.',
+                            style: pw.TextStyle(color: slateGray, fontSize: 7),
+                          ),
+                          pw.Text(
+                            '• In case of Udhaar, balance must be cleared within agreed credit period.',
+                            style: pw.TextStyle(color: slateGray, fontSize: 7),
+                          ),
+                          pw.Text(
+                            '• Thank you for your business!',
+                            style: pw.TextStyle(
+                              color: primaryColor,
+                              fontSize: 8,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -570,7 +824,9 @@ class InvoiceService {
                         pw.Container(
                           width: 100,
                           decoration: pw.BoxDecoration(
-                            border: pw.Border(top: pw.BorderSide(color: darkNavy, width: 0.8)),
+                            border: pw.Border(
+                              top: pw.BorderSide(color: darkNavy, width: 0.8),
+                            ),
                           ),
                           padding: const pw.EdgeInsets.only(top: 3),
                           child: pw.Text(
@@ -597,9 +853,7 @@ class InvoiceService {
   void openInvoicePreview(BuildContext context, Sale sale) {
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (context) => InvoicePreviewScreen(sale: sale),
-      ),
+      MaterialPageRoute(builder: (context) => InvoicePreviewScreen(sale: sale)),
     );
   }
 

@@ -1,8 +1,9 @@
 import 'dart:convert';
+import 'compatibility_models.dart';
 
 class ProductVariant {
-  final String name; // e.g. "Color", "Size", "Storage"
-  final String value; // e.g. "Black", "XL", "128GB"
+  final String name; // e.g. "Color", "Connector", "Wattage"
+  final String value; // e.g. "Black", "USB-C", "65W"
   final double? priceAdjustment;
 
   ProductVariant({
@@ -12,16 +13,16 @@ class ProductVariant {
   });
 
   Map<String, dynamic> toMap() => {
-    'name': name,
-    'value': value,
-    'price_adjustment': priceAdjustment,
-  };
+        'name': name,
+        'value': value,
+        'price_adjustment': priceAdjustment,
+      };
 
   factory ProductVariant.fromMap(Map<String, dynamic> map) => ProductVariant(
-    name: map['name'] ?? '',
-    value: map['value'] ?? '',
-    priceAdjustment: (map['price_adjustment'] as num?)?.toDouble(),
-  );
+        name: map['name'] ?? '',
+        value: map['value'] ?? '',
+        priceAdjustment: (map['price_adjustment'] as num?)?.toDouble(),
+      );
 }
 
 class Product {
@@ -40,6 +41,8 @@ class Product {
   String? imagePath;
   String? variantsJson;
   String? description;
+  String deviceType; // 'mobile', 'laptop', 'universal'
+  String? specificationsJson;
   DateTime createdAt;
   DateTime updatedAt;
 
@@ -59,20 +62,42 @@ class Product {
     this.imagePath,
     this.variantsJson,
     this.description,
+    this.deviceType = 'universal',
+    this.specificationsJson,
     DateTime? createdAt,
     DateTime? updatedAt,
-  }) : createdAt = createdAt ?? DateTime.now(),
-       updatedAt = updatedAt ?? DateTime.now();
+  })  : createdAt = createdAt ?? DateTime.now(),
+        updatedAt = updatedAt ?? DateTime.now();
 
   // Convenience aliases
   double get costPrice => buyingPrice;
   double get salePrice => sellingPrice;
 
+  ProductSpecifications get specifications =>
+      ProductSpecifications.fromJsonString(specificationsJson);
+
+  set specifications(ProductSpecifications specs) {
+    specificationsJson = specs.toJsonString();
+  }
+
+  String get deviceTypeLabel {
+    switch (deviceType) {
+      case 'mobile':
+        return 'Mobile';
+      case 'laptop':
+        return 'Laptop';
+      default:
+        return 'Universal';
+    }
+  }
+
   List<ProductVariant> get variants {
     if (variantsJson == null || variantsJson!.trim().isEmpty) return [];
     try {
       final List decoded = jsonDecode(variantsJson!);
-      return decoded.map((v) => ProductVariant.fromMap(v as Map<String, dynamic>)).toList();
+      return decoded
+          .map((v) => ProductVariant.fromMap(v as Map<String, dynamic>))
+          .toList();
     } catch (_) {
       return [];
     }
@@ -99,6 +124,8 @@ class Product {
       'image_path': imagePath,
       'variants_json': variantsJson,
       'description': description,
+      'device_type': deviceType,
+      'specifications_json': specificationsJson,
       'created_at': createdAt.toIso8601String(),
       'updated_at': updatedAt.toIso8601String(),
     };
@@ -121,8 +148,16 @@ class Product {
       imagePath: map['image_path'],
       variantsJson: map['variants_json'],
       description: map['description'],
-      createdAt: map['created_at'] != null ? DateTime.parse(map['created_at']) : DateTime.now(),
-      updatedAt: map['updated_at'] != null ? DateTime.parse(map['updated_at']) : DateTime.now(),
+      deviceType: (map['device_type'] as String?)?.trim().isNotEmpty == true
+          ? (map['device_type'] as String).trim()
+          : 'universal',
+      specificationsJson: map['specifications_json']?.toString(),
+      createdAt: map['created_at'] != null
+          ? DateTime.parse(map['created_at'])
+          : DateTime.now(),
+      updatedAt: map['updated_at'] != null
+          ? DateTime.parse(map['updated_at'])
+          : DateTime.now(),
     );
   }
 
@@ -135,9 +170,9 @@ class Product {
   }
 
   int get stockColor {
-    if (currentQuantity <= 0) return 0xFFEF4444; // Red
-    if (currentQuantity < minStockLevel) return 0xFFF59E0B; // Amber
-    if (currentQuantity > maxStockLevel) return 0xFF3B82F6; // Blue
-    return 0xFF10B981; // Green
+    if (currentQuantity <= 0) return 0xFFE11D48; // Rose
+    if (currentQuantity < minStockLevel) return 0xFFD97706; // Amber
+    if (currentQuantity > maxStockLevel) return 0xFF0284C7; // Sky
+    return 0xFF059669; // Emerald
   }
 }

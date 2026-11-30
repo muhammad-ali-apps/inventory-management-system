@@ -32,7 +32,7 @@ class InvoicePreviewScreen extends StatelessWidget {
               invoiceNumber,
               style: TextStyle(
                 fontSize: 12,
-                color: Colors.white.withOpacity(0.85),
+                color: Colors.white.withValues(alpha: 0.85),
               ),
             ),
           ],
@@ -73,9 +73,7 @@ class InvoicePreviewScreen extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                CircularProgressIndicator(
-                  color: AppColors.primary,
-                ),
+                CircularProgressIndicator(color: AppColors.primary),
                 SizedBox(height: 16),
                 Text(
                   'Preparing Professional Invoice...',

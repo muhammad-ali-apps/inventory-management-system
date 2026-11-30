@@ -32,28 +32,25 @@ class ResponsiveScaffold extends StatelessWidget {
     final bool isWideScreen = screenWidth >= 900;
 
     if (isWideScreen) {
-      // Desktop / Large Screen Layout with Permanent Sidebar
+      // Desktop / Large Screen Layout with Permanent Expanded Sidebar
       return Scaffold(
         backgroundColor: AppColors.background,
         body: Row(
           children: [
             // Permanent Left Sidebar
-            AppSidebar(
-              currentRoute: currentRoute,
-              isPermanent: true,
-            ),
+            AppSidebar(currentRoute: currentRoute, isPermanent: true),
 
             // Main Content Area
             Expanded(
               child: Column(
                 children: [
-                  // Desktop Header Bar
+                  // Standard Desktop Header Bar (used by existing screens)
                   if (showAppBar)
                     Container(
-                      height: 64,
-                      padding: EdgeInsets.symmetric(horizontal: 24),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
+                      height: 66,
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      decoration: const BoxDecoration(
+                        color: AppColors.surface,
                         border: Border(
                           bottom: BorderSide(
                             color: AppColors.cardBorder,
@@ -65,13 +62,14 @@ class ResponsiveScaffold extends StatelessWidget {
                         children: [
                           Text(
                             title,
-                            style: TextStyle(
+                            style: const TextStyle(
                               fontSize: 18,
-                              fontWeight: FontWeight.bold,
+                              fontWeight: FontWeight.w700,
                               color: AppColors.textPrimary,
+                              letterSpacing: -0.2,
                             ),
                           ),
-                          Spacer(),
+                          const Spacer(),
                           if (actions != null) ...actions!,
                         ],
                       ),
@@ -80,9 +78,7 @@ class ResponsiveScaffold extends StatelessWidget {
                   if (customHeader != null) customHeader!,
 
                   // Content Body
-                  Expanded(
-                    child: body,
-                  ),
+                  Expanded(child: body),
                 ],
               ),
             ),
@@ -93,20 +89,20 @@ class ResponsiveScaffold extends StatelessWidget {
       );
     }
 
-    // Mobile / Tablet Narrow Screen Layout with Drawer
+    // Narrow Desktop / Tablet Layout with Drawer
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: showAppBar
           ? AppBar(
               title: Text(
                 title,
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
                   color: Colors.white,
                 ),
               ),
-              backgroundColor: AppColors.primary,
+              backgroundColor: AppColors.secondary,
               foregroundColor: Colors.white,
               elevation: 0,
               actions: actions,
@@ -114,12 +110,17 @@ class ResponsiveScaffold extends StatelessWidget {
           : null,
       drawer: Drawer(
         elevation: 0,
-        child: AppSidebar(
-          currentRoute: currentRoute,
-          isPermanent: false,
-        ),
+        backgroundColor: AppColors.sidebarBg,
+        child: AppSidebar(currentRoute: currentRoute, isPermanent: false),
       ),
-      body: body,
+      body: customHeader != null
+          ? Column(
+              children: [
+                customHeader!,
+                Expanded(child: body),
+              ],
+            )
+          : body,
       floatingActionButton: floatingActionButton,
       floatingActionButtonLocation: floatingActionButtonLocation,
       bottomNavigationBar: bottomNavigationBar,

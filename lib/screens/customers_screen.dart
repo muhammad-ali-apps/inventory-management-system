@@ -9,6 +9,8 @@ import '../utils/constants.dart';
 import '../widgets/responsive_scaffold.dart';
 
 class CustomersScreen extends StatefulWidget {
+  const CustomersScreen({super.key});
+
   @override
   _CustomersScreenState createState() => _CustomersScreenState();
 }
@@ -55,10 +57,15 @@ class _CustomersScreenState extends State<CustomersScreen> {
   void _applyFilters() {
     setState(() {
       _filteredCustomers = _customers.where((c) {
-        final matchesSearch = _searchQuery.isEmpty ||
+        final matchesSearch =
+            _searchQuery.isEmpty ||
             c.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-            (c.phone?.toLowerCase() ?? '').contains(_searchQuery.toLowerCase()) ||
-            (c.address?.toLowerCase() ?? '').contains(_searchQuery.toLowerCase());
+            (c.phone?.toLowerCase() ?? '').contains(
+              _searchQuery.toLowerCase(),
+            ) ||
+            (c.address?.toLowerCase() ?? '').contains(
+              _searchQuery.toLowerCase(),
+            );
 
         bool matchesFilter = true;
         if (_selectedFilter == 'udhaar') {
@@ -77,52 +84,112 @@ class _CustomersScreenState extends State<CustomersScreen> {
     final phoneCtrl = TextEditingController(text: customer?.phone ?? '');
     final emailCtrl = TextEditingController(text: customer?.email ?? '');
     final addrCtrl = TextEditingController(text: customer?.address ?? '');
-    final balanceCtrl = TextEditingController(text: customer != null ? customer.outstandingBalance.toStringAsFixed(0) : '0');
+    final balanceCtrl = TextEditingController(
+      text: customer != null
+          ? customer.outstandingBalance.toStringAsFixed(0)
+          : '0',
+    );
 
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(customer == null ? 'Register New Customer' : 'Edit Customer Profile', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        title: Text(
+          customer == null ? 'Register New Customer' : 'Edit Customer Profile',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+        ),
         content: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: 450),
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(controller: nameCtrl, style: TextStyle(color: AppColors.textPrimary), decoration: InputDecoration(labelText: 'Full Name *', prefixIcon: Icon(Icons.person_rounded))),
+                TextField(
+                  controller: nameCtrl,
+                  style: TextStyle(color: AppColors.textPrimary),
+                  decoration: InputDecoration(
+                    labelText: 'Full Name *',
+                    prefixIcon: Icon(Icons.person_rounded),
+                  ),
+                ),
                 SizedBox(height: 10),
-                TextField(controller: phoneCtrl, style: TextStyle(color: AppColors.textPrimary), decoration: InputDecoration(labelText: 'Phone / WhatsApp *', prefixIcon: Icon(Icons.phone_rounded)), keyboardType: TextInputType.phone),
+                TextField(
+                  controller: phoneCtrl,
+                  style: TextStyle(color: AppColors.textPrimary),
+                  decoration: InputDecoration(
+                    labelText: 'Phone / WhatsApp *',
+                    prefixIcon: Icon(Icons.phone_rounded),
+                  ),
+                  keyboardType: TextInputType.phone,
+                ),
                 SizedBox(height: 10),
-                TextField(controller: emailCtrl, style: TextStyle(color: AppColors.textPrimary), decoration: InputDecoration(labelText: 'Email Address (Optional)', prefixIcon: Icon(Icons.email_rounded))),
+                TextField(
+                  controller: emailCtrl,
+                  style: TextStyle(color: AppColors.textPrimary),
+                  decoration: InputDecoration(
+                    labelText: 'Email Address (Optional)',
+                    prefixIcon: Icon(Icons.email_rounded),
+                  ),
+                ),
                 SizedBox(height: 10),
-                TextField(controller: addrCtrl, style: TextStyle(color: AppColors.textPrimary), decoration: InputDecoration(labelText: 'Address / Area', prefixIcon: Icon(Icons.location_on_rounded))),
+                TextField(
+                  controller: addrCtrl,
+                  style: TextStyle(color: AppColors.textPrimary),
+                  decoration: InputDecoration(
+                    labelText: 'Address / Area',
+                    prefixIcon: Icon(Icons.location_on_rounded),
+                  ),
+                ),
                 if (customer == null) ...[
                   SizedBox(height: 10),
-                  TextField(controller: balanceCtrl, style: TextStyle(color: AppColors.textPrimary), decoration: InputDecoration(labelText: 'Opening Udhaar / Due Balance (Rs)', prefixIcon: Icon(Icons.account_balance_wallet_rounded)), keyboardType: TextInputType.number),
+                  TextField(
+                    controller: balanceCtrl,
+                    style: TextStyle(color: AppColors.textPrimary),
+                    decoration: InputDecoration(
+                      labelText: 'Opening Udhaar / Due Balance (Rs)',
+                      prefixIcon: Icon(Icons.account_balance_wallet_rounded),
+                    ),
+                    keyboardType: TextInputType.number,
+                  ),
                 ],
               ],
             ),
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('Cancel'),
+          ),
           ElevatedButton(
             onPressed: () async {
               if (nameCtrl.text.trim().isNotEmpty) {
                 if (customer == null) {
                   final newCust = Customer(
                     name: nameCtrl.text.trim(),
-                    phone: phoneCtrl.text.trim().isNotEmpty ? phoneCtrl.text.trim() : null,
-                    email: emailCtrl.text.trim().isNotEmpty ? emailCtrl.text.trim() : null,
-                    address: addrCtrl.text.trim().isNotEmpty ? addrCtrl.text.trim() : null,
-                    outstandingBalance: double.tryParse(balanceCtrl.text.trim()) ?? 0.0,
+                    phone: phoneCtrl.text.trim().isNotEmpty
+                        ? phoneCtrl.text.trim()
+                        : null,
+                    email: emailCtrl.text.trim().isNotEmpty
+                        ? emailCtrl.text.trim()
+                        : null,
+                    address: addrCtrl.text.trim().isNotEmpty
+                        ? addrCtrl.text.trim()
+                        : null,
+                    outstandingBalance:
+                        double.tryParse(balanceCtrl.text.trim()) ?? 0.0,
                   );
                   await _customerRepo.addCustomer(newCust);
                 } else {
                   customer.name = nameCtrl.text.trim();
-                  customer.phone = phoneCtrl.text.trim().isNotEmpty ? phoneCtrl.text.trim() : null;
-                  customer.email = emailCtrl.text.trim().isNotEmpty ? emailCtrl.text.trim() : null;
-                  customer.address = addrCtrl.text.trim().isNotEmpty ? addrCtrl.text.trim() : null;
+                  customer.phone = phoneCtrl.text.trim().isNotEmpty
+                      ? phoneCtrl.text.trim()
+                      : null;
+                  customer.email = emailCtrl.text.trim().isNotEmpty
+                      ? emailCtrl.text.trim()
+                      : null;
+                  customer.address = addrCtrl.text.trim().isNotEmpty
+                      ? addrCtrl.text.trim()
+                      : null;
                   await _customerRepo.updateCustomer(customer);
                 }
                 Navigator.pop(ctx);
@@ -137,7 +204,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
   }
 
   void _openReceivePaymentDialog(Customer customer) {
-    final amountCtrl = TextEditingController(text: customer.outstandingBalance.toStringAsFixed(0));
+    final amountCtrl = TextEditingController(
+      text: customer.outstandingBalance.toStringAsFixed(0),
+    );
     final notesCtrl = TextEditingController(text: 'Khata Vasooli payment');
     String paymentMethod = 'Cash';
 
@@ -146,12 +215,17 @@ class _CustomersScreenState extends State<CustomersScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (context, setModalState) {
           return AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
             title: Row(
               children: [
                 Icon(Icons.payments_rounded, color: AppColors.success),
                 SizedBox(width: 8),
-                Text('Receive Udhaar Payment (Vasooli)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                Text(
+                  'Receive Udhaar Payment (Vasooli)',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                ),
               ],
             ),
             content: ConstrainedBox(
@@ -162,31 +236,70 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 children: [
                   Container(
                     padding: EdgeInsets.all(12),
-                    decoration: BoxDecoration(color: AppColors.dangerLight, borderRadius: BorderRadius.circular(8)),
+                    decoration: BoxDecoration(
+                      color: AppColors.dangerLight,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('Total Outstanding Udhaar:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.danger)),
-                        Text('Rs ${customer.outstandingBalance.toStringAsFixed(2)}', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: AppColors.danger)),
+                        Text(
+                          'Total Outstanding Udhaar:',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                            color: AppColors.danger,
+                          ),
+                        ),
+                        Text(
+                          'Rs ${customer.outstandingBalance.toStringAsFixed(2)}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 16,
+                            color: AppColors.danger,
+                          ),
+                        ),
                       ],
                     ),
                   ),
                   SizedBox(height: 14),
                   TextField(
                     controller: amountCtrl,
-                    style: TextStyle(color: AppColors.textPrimary, fontSize: 15, fontWeight: FontWeight.bold),
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                    ),
                     decoration: InputDecoration(
                       labelText: 'Amount Received (Rs) *',
                       prefixText: 'Rs ',
-                      prefixIcon: Icon(Icons.attach_money_rounded, color: AppColors.success),
+                      prefixIcon: Icon(
+                        Icons.attach_money_rounded,
+                        color: AppColors.success,
+                      ),
                     ),
                     keyboardType: TextInputType.number,
                   ),
                   SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    value: paymentMethod,
-                    decoration: InputDecoration(labelText: 'Payment Method', prefixIcon: Icon(Icons.credit_card_rounded)),
-                    items: ['Cash', 'Bank Transfer', 'Online / JazzCash / Easypaisa'].map((m) => DropdownMenuItem(value: m, child: Text(m, style: TextStyle(fontSize: 13)))).toList(),
+                    initialValue: paymentMethod,
+                    decoration: InputDecoration(
+                      labelText: 'Payment Method',
+                      prefixIcon: Icon(Icons.credit_card_rounded),
+                    ),
+                    items:
+                        [
+                              'Cash',
+                              'Bank Transfer',
+                              'Online / JazzCash / Easypaisa',
+                            ]
+                            .map(
+                              (m) => DropdownMenuItem(
+                                value: m,
+                                child: Text(m, style: TextStyle(fontSize: 13)),
+                              ),
+                            )
+                            .toList(),
                     onChanged: (val) {
                       if (val != null) setModalState(() => paymentMethod = val);
                     },
@@ -194,14 +307,23 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   SizedBox(height: 12),
                   TextField(
                     controller: notesCtrl,
-                    style: TextStyle(color: AppColors.textPrimary, fontSize: 13),
-                    decoration: InputDecoration(labelText: 'Notes / Receipt Reference', prefixIcon: Icon(Icons.notes_rounded)),
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 13,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: 'Notes / Receipt Reference',
+                      prefixIcon: Icon(Icons.notes_rounded),
+                    ),
                   ),
                 ],
               ),
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Cancel')),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text('Cancel'),
+              ),
               ElevatedButton.icon(
                 onPressed: () async {
                   final amount = double.tryParse(amountCtrl.text.trim()) ?? 0.0;
@@ -217,7 +339,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     _loadData();
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text('✅ Successfully recorded Rs ${amount.toStringAsFixed(0)} payment from ${customer.name}!'),
+                        content: Text(
+                          'Recorded Rs ${amount.toStringAsFixed(0)} payment from ${customer.name}.',
+                        ),
                         backgroundColor: AppColors.success,
                       ),
                     );
@@ -225,7 +349,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 },
                 icon: Icon(Icons.check_circle_rounded, size: 18),
                 label: Text('Record Vasooli'),
-                style: ElevatedButton.styleFrom(backgroundColor: AppColors.success),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.success,
+                ),
               ),
             ],
           );
@@ -236,7 +362,8 @@ class _CustomersScreenState extends State<CustomersScreen> {
 
   void _showDueReminderDialog(Customer customer) {
     final shopName = ShopProfileService().shopName;
-    final message = "Assalam-o-Alaikum ${customer.name} sahab,\n\nUmeed hai aap khairiyat se honge. Aap ki taraf $shopName ka kul baqaya Rs ${customer.outstandingBalance.toStringAsFixed(0)} wajib-ul-ada (Due) hai.\n\nBaraye meherbani jald az jald payment clear farma dein. Shukriya!\n\nRegards,\n$shopName";
+    final message =
+        "Assalam-o-Alaikum ${customer.name} sahab,\n\nUmeed hai aap khairiyat se honge. Aap ki taraf $shopName ka kul baqaya Rs ${customer.outstandingBalance.toStringAsFixed(0)} wajib-ul-ada (Due) hai.\n\nBaraye meherbani jald az jald payment clear farma dein. Shukriya!\n\nRegards,\n$shopName";
 
     showDialog(
       context: context,
@@ -246,7 +373,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
           children: [
             Icon(Icons.notifications_active_rounded, color: AppColors.primary),
             SizedBox(width: 8),
-            Text('Udhaar Payment Reminder', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            Text(
+              'Udhaar Payment Reminder',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
           ],
         ),
         content: ConstrainedBox(
@@ -255,12 +385,26 @@ class _CustomersScreenState extends State<CustomersScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Customer: ${customer.name} • Phone: ${customer.phone ?? "N/A"}', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+              Text(
+                'Customer: ${customer.name} • Phone: ${customer.phone ?? "N/A"}',
+                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              ),
               SizedBox(height: 10),
               Container(
                 padding: EdgeInsets.all(12),
-                decoration: BoxDecoration(color: AppColors.surfaceSubtle, borderRadius: BorderRadius.circular(8), border: Border.all(color: AppColors.cardBorder)),
-                child: SelectableText(message, style: TextStyle(fontSize: 13, height: 1.4, color: AppColors.textPrimary)),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppColors.cardBorder),
+                ),
+                child: SelectableText(
+                  message,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.4,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
               ),
             ],
           ),
@@ -272,7 +416,12 @@ class _CustomersScreenState extends State<CustomersScreen> {
               Clipboard.setData(ClipboardData(text: message));
               Navigator.pop(ctx);
               ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('📋 Reminder message copied to clipboard! Paste in WhatsApp or SMS.'), backgroundColor: AppColors.secondary),
+                SnackBar(
+                  content: Text(
+                    'Reminder copied to clipboard.',
+                  ),
+                  backgroundColor: AppColors.secondary,
+                ),
               );
             },
             icon: Icon(Icons.copy_rounded, size: 16),
@@ -285,7 +434,14 @@ class _CustomersScreenState extends State<CustomersScreen> {
 
   void _showCustomerLedger(Customer customer) async {
     final payments = await _customerRepo.getCustomerPayments(customer.id!);
-    final customerSales = _allSales.where((s) => s.customerId == customer.id || (s.customerName != null && s.customerName!.toLowerCase() == customer.name.toLowerCase())).toList();
+    final customerSales = _allSales
+        .where(
+          (s) =>
+              s.customerId == customer.id ||
+              (s.customerName != null &&
+                  s.customerName!.toLowerCase() == customer.name.toLowerCase()),
+        )
+        .toList();
 
     showDialog(
       context: context,
@@ -300,15 +456,29 @@ class _CustomersScreenState extends State<CustomersScreen> {
               children: [
                 Icon(Icons.person_pin_rounded, color: AppColors.primary),
                 SizedBox(width: 8),
-                Text(customer.name, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+                Text(
+                  customer.name,
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+                ),
               ],
             ),
             Container(
               padding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(color: customer.outstandingBalance > 0 ? AppColors.dangerLight : AppColors.successLight, borderRadius: BorderRadius.circular(6)),
+              decoration: BoxDecoration(
+                color: customer.outstandingBalance > 0
+                    ? AppColors.dangerLight
+                    : AppColors.successLight,
+                borderRadius: BorderRadius.circular(6),
+              ),
               child: Text(
                 'Udhaar Due: Rs ${customer.outstandingBalance.toStringAsFixed(0)}',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: customer.outstandingBalance > 0 ? AppColors.danger : AppColors.success),
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                  color: customer.outstandingBalance > 0
+                      ? AppColors.danger
+                      : AppColors.success,
+                ),
               ),
             ),
           ],
@@ -332,31 +502,66 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     children: [
                       // Sales History
                       customerSales.isEmpty
-                          ? Center(child: Text('No purchase records found', style: TextStyle(color: AppColors.textMuted)))
+                          ? Center(
+                              child: Text(
+                                'No purchase records found',
+                                style: TextStyle(color: AppColors.textMuted),
+                              ),
+                            )
                           : ListView.builder(
                               itemCount: customerSales.length,
                               itemBuilder: (context, idx) {
                                 final s = customerSales[idx];
                                 return ListTile(
                                   dense: true,
-                                  title: Text('${s.productName} • ${s.saleDate.day}/${s.saleDate.month}/${s.saleDate.year}', style: TextStyle(fontWeight: FontWeight.bold)),
-                                  subtitle: Text('Mode: ${s.paymentMethod} • Status: ${s.paymentStatus}'),
-                                  trailing: Text('Rs ${s.totalAmount.toStringAsFixed(0)}', style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.primary)),
+                                  title: Text(
+                                    '${s.productName} • ${s.saleDate.day}/${s.saleDate.month}/${s.saleDate.year}',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    'Mode: ${s.paymentMethod} • Status: ${s.paymentStatus}',
+                                  ),
+                                  trailing: Text(
+                                    'Rs ${s.totalAmount.toStringAsFixed(0)}',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.primary,
+                                    ),
+                                  ),
                                 );
                               },
                             ),
                       // Payments History
                       payments.isEmpty
-                          ? Center(child: Text('No payment records recorded yet', style: TextStyle(color: AppColors.textMuted)))
+                          ? Center(
+                              child: Text(
+                                'No payment records recorded yet',
+                                style: TextStyle(color: AppColors.textMuted),
+                              ),
+                            )
                           : ListView.builder(
                               itemCount: payments.length,
                               itemBuilder: (context, idx) {
                                 final p = payments[idx];
                                 return ListTile(
                                   dense: true,
-                                  leading: Icon(Icons.check_circle_rounded, color: AppColors.success, size: 20),
-                                  title: Text('Received Rs ${p.amount.toStringAsFixed(0)} via ${p.paymentMethod}', style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.success)),
-                                  subtitle: Text('${p.paymentDate.day}/${p.paymentDate.month}/${p.paymentDate.year} • ${p.notes ?? ""}'),
+                                  leading: Icon(
+                                    Icons.check_circle_rounded,
+                                    color: AppColors.success,
+                                    size: 20,
+                                  ),
+                                  title: Text(
+                                    'Received Rs ${p.amount.toStringAsFixed(0)} via ${p.paymentMethod}',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.success,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    '${p.paymentDate.day}/${p.paymentDate.month}/${p.paymentDate.year} • ${p.notes ?? ""}',
+                                  ),
                                 );
                               },
                             ),
@@ -375,7 +580,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 Navigator.pop(ctx);
                 _openReceivePaymentDialog(customer);
               },
-              style: ElevatedButton.styleFrom(backgroundColor: AppColors.success),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.success,
+              ),
               child: Text('Receive Vasooli'),
             ),
           ],
@@ -386,13 +593,19 @@ class _CustomersScreenState extends State<CustomersScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final udhaarCustomers = _customers.where((c) => c.outstandingBalance > 0).length;
+    final udhaarCustomers = _customers
+        .where((c) => c.outstandingBalance > 0)
+        .length;
 
     return ResponsiveScaffold(
       title: 'Customer & Udhaar (Khata) Management',
       currentRoute: '/customers',
       actions: [
-        IconButton(icon: Icon(Icons.refresh_rounded), tooltip: 'Refresh', onPressed: _loadData),
+        IconButton(
+          icon: Icon(Icons.refresh_rounded),
+          tooltip: 'Refresh',
+          onPressed: _loadData,
+        ),
         SizedBox(width: 8),
       ],
       floatingActionButton: FloatingActionButton.extended(
@@ -413,11 +626,26 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     children: [
                       Row(
                         children: [
-                          _buildSummaryBox('Total Outstanding Udhaar', 'Rs ${_totalUdhaar.toStringAsFixed(0)}', AppColors.danger, Icons.account_balance_wallet_rounded),
+                          _buildSummaryBox(
+                            'Total Outstanding Udhaar',
+                            'Rs ${_totalUdhaar.toStringAsFixed(0)}',
+                            AppColors.danger,
+                            Icons.account_balance_wallet_rounded,
+                          ),
                           SizedBox(width: 10),
-                          _buildSummaryBox('Udhaar Customers', '$udhaarCustomers', AppColors.warning, Icons.warning_amber_rounded),
+                          _buildSummaryBox(
+                            'Udhaar Customers',
+                            '$udhaarCustomers',
+                            AppColors.warning,
+                            Icons.warning_amber_rounded,
+                          ),
                           SizedBox(width: 10),
-                          _buildSummaryBox('Total Registered', '${_customers.length}', AppColors.primary, Icons.people_rounded),
+                          _buildSummaryBox(
+                            'Total Registered',
+                            '${_customers.length}',
+                            AppColors.primary,
+                            Icons.people_rounded,
+                          ),
                         ],
                       ),
                       SizedBox(height: 14),
@@ -431,11 +659,21 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                 _searchQuery = val;
                                 _applyFilters();
                               },
-                              style: TextStyle(color: AppColors.textPrimary, fontSize: 14),
+                              style: TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 14,
+                              ),
                               decoration: InputDecoration(
-                                hintText: 'Search customer by name, phone or address...',
-                                prefixIcon: Icon(Icons.search_rounded, color: AppColors.primary),
-                                contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                hintText:
+                                    'Search customer by name, phone or address...',
+                                prefixIcon: Icon(
+                                  Icons.search_rounded,
+                                  color: AppColors.primary,
+                                ),
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 12,
+                                ),
                               ),
                             ),
                           ),
@@ -443,9 +681,18 @@ class _CustomersScreenState extends State<CustomersScreen> {
                           Wrap(
                             spacing: 6,
                             children: [
-                              _buildFilterChip('all', 'All (${_customers.length})'),
-                              _buildFilterChip('udhaar', 'Udhaar Due ($udhaarCustomers)'),
-                              _buildFilterChip('cleared', 'Cleared (${_customers.length - udhaarCustomers})'),
+                              _buildFilterChip(
+                                'all',
+                                'All (${_customers.length})',
+                              ),
+                              _buildFilterChip(
+                                'udhaar',
+                                'Udhaar Due ($udhaarCustomers)',
+                              ),
+                              _buildFilterChip(
+                                'cleared',
+                                'Cleared (${_customers.length - udhaarCustomers})',
+                              ),
                             ],
                           ),
                         ],
@@ -463,9 +710,20 @@ class _CustomersScreenState extends State<CustomersScreen> {
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.person_search_rounded, size: 56, color: AppColors.textMuted),
+                              Icon(
+                                Icons.person_search_rounded,
+                                size: 56,
+                                color: AppColors.textMuted,
+                              ),
                               SizedBox(height: 12),
-                              Text('No customers found', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.textSecondary)),
+                              Text(
+                                'No customers found',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
                               SizedBox(height: 10),
                               ElevatedButton.icon(
                                 onPressed: () => _openAddCustomerDialog(),
@@ -478,7 +736,8 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       : ListView.builder(
                           padding: EdgeInsets.all(16),
                           itemCount: _filteredCustomers.length,
-                          itemBuilder: (context, idx) => _buildCustomerCard(_filteredCustomers[idx]),
+                          itemBuilder: (context, idx) =>
+                              _buildCustomerCard(_filteredCustomers[idx]),
                         ),
                 ),
               ],
@@ -486,21 +745,40 @@ class _CustomersScreenState extends State<CustomersScreen> {
     );
   }
 
-  Widget _buildSummaryBox(String label, String value, Color color, IconData icon) {
+  Widget _buildSummaryBox(
+    String label,
+    String value,
+    Color color,
+    IconData icon,
+  ) {
     return Expanded(
       child: Container(
         padding: EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: color.withOpacity(0.08),
+          color: color.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: color.withOpacity(0.2)),
+          border: Border.all(color: color.withValues(alpha: 0.2)),
         ),
         child: Column(
           children: [
             Icon(icon, color: color, size: 20),
             SizedBox(height: 4),
-            Text(value, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: color), maxLines: 1, overflow: TextOverflow.ellipsis),
-            Text(label, style: TextStyle(fontSize: 11, color: AppColors.textSecondary), maxLines: 1, overflow: TextOverflow.ellipsis),
+            Text(
+              value,
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+                color: color,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            Text(
+              label,
+              style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ],
         ),
       ),
@@ -510,7 +788,14 @@ class _CustomersScreenState extends State<CustomersScreen> {
   Widget _buildFilterChip(String key, String label) {
     final isSelected = _selectedFilter == key;
     return ChoiceChip(
-      label: Text(label, style: TextStyle(fontSize: 11, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal, color: isSelected ? Colors.white : AppColors.textPrimary)),
+      label: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+          color: isSelected ? Colors.white : AppColors.textPrimary,
+        ),
+      ),
       selected: isSelected,
       selectedColor: AppColors.primary,
       backgroundColor: AppColors.surfaceSubtle,
@@ -529,9 +814,17 @@ class _CustomersScreenState extends State<CustomersScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: hasUdhaar ? AppColors.danger.withOpacity(0.3) : AppColors.cardBorder),
+        border: Border.all(
+          color: hasUdhaar
+              ? AppColors.danger.withValues(alpha: 0.3)
+              : AppColors.cardBorder,
+        ),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 4, offset: Offset(0, 2)),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.02),
+            blurRadius: 4,
+            offset: Offset(0, 2),
+          ),
         ],
       ),
       child: InkWell(
@@ -545,13 +838,21 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 width: 46,
                 height: 46,
                 decoration: BoxDecoration(
-                  color: hasUdhaar ? AppColors.dangerLight : AppColors.primaryLight,
+                  color: hasUdhaar
+                      ? AppColors.dangerLight
+                      : AppColors.primaryLight,
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Center(
                   child: Text(
-                    customer.name.isNotEmpty ? customer.name[0].toUpperCase() : 'C',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20, color: hasUdhaar ? AppColors.danger : AppColors.primary),
+                    customer.name.isNotEmpty
+                        ? customer.name[0].toUpperCase()
+                        : 'C',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 20,
+                      color: hasUdhaar ? AppColors.danger : AppColors.primary,
+                    ),
                   ),
                 ),
               ),
@@ -562,30 +863,72 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   children: [
                     Row(
                       children: [
-                        Text(customer.name, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppColors.textPrimary)),
+                        Text(
+                          customer.name,
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
                         if (hasUdhaar) ...[
                           SizedBox(width: 8),
                           Container(
-                            padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(color: AppColors.dangerLight, borderRadius: BorderRadius.circular(4)),
-                            child: Text('UDHAAR PENDING', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: AppColors.danger)),
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.dangerLight,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              'UDHAAR PENDING',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.danger,
+                              ),
+                            ),
                           ),
                         ],
                       ],
                     ),
                     SizedBox(height: 3),
-                    Text('Phone: ${customer.phone ?? "N/A"} • ${customer.address ?? "No address recorded"}', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                    Text('Total Spent: Rs ${customer.totalSpent.toStringAsFixed(0)}', style: TextStyle(fontSize: 11, color: AppColors.textMuted)),
+                    Text(
+                      'Phone: ${customer.phone ?? "N/A"} • ${customer.address ?? "No address recorded"}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    Text(
+                      'Total Spent: Rs ${customer.totalSpent.toStringAsFixed(0)}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
                   ],
                 ),
               ),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text('Balance Due:', style: TextStyle(fontSize: 10, color: AppColors.textSecondary)),
+                  Text(
+                    'Balance Due:',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
                   Text(
                     'Rs ${customer.outstandingBalance.toStringAsFixed(2)}',
-                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: hasUdhaar ? AppColors.danger : AppColors.success),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 16,
+                      color: hasUdhaar ? AppColors.danger : AppColors.success,
+                    ),
                   ),
                 ],
               ),
@@ -598,20 +941,34 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       onPressed: () => _openReceivePaymentDialog(customer),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.success,
-                        padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        textStyle: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        textStyle: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                       child: Text('Vasooli'),
                     ),
                     SizedBox(width: 6),
                     IconButton(
-                      icon: Icon(Icons.share_rounded, color: AppColors.primary, size: 20),
+                      icon: Icon(
+                        Icons.share_rounded,
+                        color: AppColors.primary,
+                        size: 20,
+                      ),
                       tooltip: 'Send Payment Reminder',
                       onPressed: () => _showDueReminderDialog(customer),
                     ),
                   ],
                   IconButton(
-                    icon: Icon(Icons.edit_rounded, color: AppColors.textSecondary, size: 18),
+                    icon: Icon(
+                      Icons.edit_rounded,
+                      color: AppColors.textSecondary,
+                      size: 18,
+                    ),
                     tooltip: 'Edit Profile',
                     onPressed: () => _openAddCustomerDialog(customer: customer),
                   ),
