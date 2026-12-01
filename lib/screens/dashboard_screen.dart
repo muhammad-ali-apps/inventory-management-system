@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../database/compatibility_repository.dart';
 import '../database/customer_repository.dart';
+import '../database/database_helper.dart';
 import '../database/product_repository.dart';
 import '../database/purchase_repository.dart';
 import '../database/sale_repository.dart';
@@ -13,7 +14,9 @@ import '../models/purchase_model.dart';
 import '../models/sale_model.dart';
 import '../models/supplier_model.dart';
 import '../services/invoice_service.dart';
+import '../services/shop_profile_service.dart';
 import '../utils/constants.dart';
+import '../widgets/dashboard/dashboard_chatbot.dart';
 import '../widgets/dashboard/dashboard_header.dart';
 import '../widgets/product_form_dialog.dart';
 import '../widgets/responsive_scaffold.dart';
@@ -189,6 +192,139 @@ class _DashboardScreenState extends State<DashboardScreen> {
     });
   }
 
+  /// Opens the existing ProductFormDialog directly for products missing a
+  /// category or brand, or a compact selector dialog if multiple need updating.
+  Future<void> _openAssignProductField({required bool forCategory}) async {
+    final matching = _products.where((p) {
+      if (forCategory) {
+        return p.category == null || p.category!.trim().isEmpty;
+      }
+      return p.brand == null || p.brand!.trim().isEmpty;
+    }).toList();
+
+    if (matching.isEmpty) {
+      _navigateAndReload('/products');
+      return;
+    }
+
+    if (matching.length == 1) {
+      await ProductFormDialog.show(
+        context,
+        product: matching.first,
+        onSaved: _loadDashboardData,
+      );
+      return;
+    }
+
+    final title = forCategory
+        ? 'Assign Category to Products'
+        : 'Assign Brand to Products';
+    final subtitle = forCategory
+        ? 'Select an uncategorized product to assign its category.'
+        : 'Select a product to assign its brand.';
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+          titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 6),
+          contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w400,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 440,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 320),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: matching.length,
+                separatorBuilder: (_, __) =>
+                    const Divider(height: 1, color: AppColors.cardBorder),
+                itemBuilder: (context, idx) {
+                  final product = matching[idx];
+                  return ListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 2,
+                    ),
+                    title: Text(
+                      product.name,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    subtitle: Text(
+                      'Stock: ${product.currentQuantity} ${product.unit} • Cost: ${DashboardFormatters.currency(product.buyingPrice)}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    trailing: const Text(
+                      'Edit',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.primaryDark,
+                      ),
+                    ),
+                    onTap: () {
+                      Navigator.of(dialogCtx).pop();
+                      ProductFormDialog.show(
+                        this.context,
+                        product: product,
+                        onSaved: _loadDashboardData,
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogCtx).pop();
+                _navigateAndReload('/products');
+              },
+              child: const Text('Open Product Catalog'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   List<GlobalSearchResult> _handleGlobalSearch(String query) {
     return DashboardAnalytics.searchLoadedData(
       query: query,
@@ -243,6 +379,93 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _navigateAndReload(item.route);
   }
 
+  Future<void> _confirmAndResetAllData() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+          title: const Row(
+            children: [
+              Icon(
+                Icons.warning_amber_rounded,
+                color: AppColors.danger,
+                size: 22,
+              ),
+              SizedBox(width: 8),
+              Text(
+                'Reset All Data?',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+            ],
+          ),
+          content: const SizedBox(
+            width: 420,
+            child: Text(
+              'This will permanently delete all products, sales, purchases, returns, customers, suppliers, payments, investments, and custom store settings. Default accessory categories will be restored.\n\nThis action cannot be undone.',
+              style: TextStyle(
+                fontSize: 13,
+                color: AppColors.textSecondary,
+                height: 1.45,
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.danger,
+                foregroundColor: Colors.white,
+                elevation: 0,
+              ),
+              child: const Text('Reset All Data'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isLoading = true);
+    try {
+      await DatabaseHelper().resetAllData();
+      await ShopProfileService().resetToDefaults();
+      _selectedPreset = DashboardDatePreset.last30Days;
+      _customRange = null;
+      await _loadDashboardData();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('All application data has been reset.'),
+            backgroundColor: AppColors.secondary,
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('Error resetting application data: $e');
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to reset data: $e'),
+            backgroundColor: AppColors.danger,
+          ),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = _viewData;
@@ -255,6 +478,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         title: 'Dashboard',
         isLoading: _isLoading,
         onRefresh: _loadDashboardData,
+        onResetData: _confirmAndResetAllData,
         onOpenStoreSettings: () => ShopSettingsDialog.show(context),
         onNavigate: _navigateAndReload,
       ),
@@ -300,39 +524,61 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 style: TextStyle(color: AppColors.textSecondary),
               ),
             )
-          : RefreshIndicator(
-              onRefresh: _loadDashboardData,
-              color: AppColors.primary,
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1520),
-                    child: AccessoriesDashboard(
-                      data: data,
-                      selectedPreset: _selectedPreset,
-                      onPresetSelected: _onPresetSelected,
-                      onPickCustomRange: _pickCustomDateRange,
-                      onNewSale: () => _navigateAndReload('/add_sale'),
-                      onAddProduct: () => ProductFormDialog.show(
-                        context,
-                        onSaved: _loadDashboardData,
+          : Stack(
+              children: [
+                RefreshIndicator(
+                  onRefresh: _loadDashboardData,
+                  color: AppColors.primary,
+                  child: SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 76),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1520),
+                        child: AccessoriesDashboard(
+                          data: data,
+                          selectedPreset: _selectedPreset,
+                          onPresetSelected: _onPresetSelected,
+                          onPickCustomRange: _pickCustomDateRange,
+                          onNewSale: () => _navigateAndReload('/add_sale'),
+                          onAddProduct: () => ProductFormDialog.show(
+                            context,
+                            onSaved: _loadDashboardData,
+                          ),
+                          onAddPurchase: () => _navigateAndReload('/purchases'),
+                          onOpenCustomers: () =>
+                              _navigateAndReload('/customers'),
+                          onRestockProduct: (p) => ProductFormDialog.show(
+                            context,
+                            product: p,
+                            onSaved: _loadDashboardData,
+                          ),
+                          onPrintInvoice: (s) =>
+                              _invoiceService.openInvoicePreview(context, s),
+                          onNavigate: _navigateAndReload,
+                          onAssignBrand: () =>
+                              _openAssignProductField(forCategory: false),
+                          onAssignCategory: () =>
+                              _openAssignProductField(forCategory: true),
+                          onOpenCategory: (_) =>
+                              _navigateAndReload('/products'),
+                        ),
                       ),
-                      onAddPurchase: () => _navigateAndReload('/purchases'),
-                      onOpenCustomers: () => _navigateAndReload('/customers'),
-                      onRestockProduct: (p) => ProductFormDialog.show(
-                        context,
-                        product: p,
-                        onSaved: _loadDashboardData,
-                      ),
-                      onPrintInvoice: (s) =>
-                          _invoiceService.openInvoicePreview(context, s),
-                      onNavigate: _navigateAndReload,
                     ),
                   ),
                 ),
-              ),
+                Positioned(
+                  right: 20,
+                  bottom: 18,
+                  child: DashboardChatbot(
+                    data: data,
+                    products: _products,
+                    customers: _customers,
+                    suppliers: _suppliers,
+                    onNavigate: _navigateAndReload,
+                  ),
+                ),
+              ],
             ),
     );
   }

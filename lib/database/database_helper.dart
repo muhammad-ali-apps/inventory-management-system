@@ -519,4 +519,39 @@ class DatabaseHelper {
       }
     }
   }
+
+  /// Clears all user and transactional data across every table in SQLite,
+  /// resets auto-increment counters, and re-seeds default reference categories
+  /// and compatibility lists so the app remains immediately usable.
+  Future<void> resetAllData() async {
+    final db = await database;
+    const tablesToClear = [
+      'product_compatibility',
+      'product_variants',
+      'sale_returns',
+      'purchase_returns',
+      'customer_payments',
+      'sales',
+      'purchases',
+      'investments',
+      'products',
+      'customers',
+      'suppliers',
+      'accessory_categories',
+      'device_models',
+      'device_brands',
+      'app_settings',
+    ];
+
+    await db.transaction((txn) async {
+      for (final table in tablesToClear) {
+        await txn.delete(table);
+      }
+      try {
+        await txn.delete('sqlite_sequence');
+      } catch (_) {}
+    });
+
+    await _seedDefaultReferenceData(db);
+  }
 }

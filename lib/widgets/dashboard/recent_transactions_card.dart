@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/theme/app_theme.dart';
 import '../../models/dashboard_models.dart';
 import '../../models/sale_model.dart';
 import '../../utils/constants.dart';
@@ -48,19 +49,8 @@ class _RecentTransactionsCardState extends State<RecentTransactionsCard> {
     final rows = _filteredRows;
 
     return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.cardBorder),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.secondary.withValues(alpha: 0.025),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
+      padding: const EdgeInsets.all(18),
+      decoration: AppTheme.cardDecoration(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -69,27 +59,19 @@ class _RecentTransactionsCardState extends State<RecentTransactionsCard> {
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 12,
-            runSpacing: 10,
+            runSpacing: 8,
             children: [
               const Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     'Recent Transactions',
-                    style: TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary,
-                      letterSpacing: -0.2,
-                    ),
+                    style: AppTheme.cardTitleStyle,
                   ),
                   SizedBox(height: 2),
                   Text(
-                    'Latest sales invoices and supplier purchase orders',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppColors.textSecondary,
-                    ),
+                    'Latest sales invoices and supplier purchases.',
+                    style: AppTheme.cardSubtitleStyle,
                   ),
                 ],
               ),
@@ -112,7 +94,7 @@ class _RecentTransactionsCardState extends State<RecentTransactionsCard> {
             ],
           ),
 
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
           if (rows.isEmpty)
             _buildEmptyState()
@@ -131,14 +113,10 @@ class _RecentTransactionsCardState extends State<RecentTransactionsCard> {
                         // Table Header Row
                         Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 10,
+                            horizontal: 12,
+                            vertical: 9,
                           ),
-                          decoration: BoxDecoration(
-                            color: AppColors.background,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: AppColors.cardBorder),
-                          ),
+                          decoration: AppTheme.subtlePanelDecoration(),
                           child: const Row(
                             children: [
                               Expanded(
@@ -151,7 +129,7 @@ class _RecentTransactionsCardState extends State<RecentTransactionsCard> {
                               ),
                               Expanded(
                                 flex: 18,
-                                child: _TableHeaderCell('PARTY'),
+                                child: _TableHeaderCell('CUSTOMER / SUPPLIER'),
                               ),
                               Expanded(
                                 flex: 15,
@@ -187,12 +165,11 @@ class _RecentTransactionsCardState extends State<RecentTransactionsCard> {
                             height: 1,
                             color: AppColors.cardBorder,
                           ),
-                          itemBuilder: (context, idx) =>
-                              _TransactionRow(
-                                item: rows[idx],
-                                onPrintInvoice: widget.onPrintInvoice,
-                                onViewAllPurchases: widget.onViewAllPurchases,
-                              ),
+                          itemBuilder: (context, idx) => _TransactionRow(
+                            item: rows[idx],
+                            onPrintInvoice: widget.onPrintInvoice,
+                            onViewAllPurchases: widget.onViewAllPurchases,
+                          ),
                         ),
                       ],
                     ),
@@ -207,10 +184,10 @@ class _RecentTransactionsCardState extends State<RecentTransactionsCard> {
 
   Widget _buildFilterGroup() {
     return Container(
-      padding: const EdgeInsets.all(3),
+      padding: const EdgeInsets.all(2.5),
       decoration: BoxDecoration(
         color: AppColors.background,
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(AppTheme.radiusSm),
         border: Border.all(color: AppColors.cardBorder),
       ),
       child: Row(
@@ -228,17 +205,17 @@ class _RecentTransactionsCardState extends State<RecentTransactionsCard> {
     final bool active = _filter == value;
     return InkWell(
       onTap: () => setState(() => _filter = value),
-      borderRadius: BorderRadius.circular(7),
+      borderRadius: BorderRadius.circular(4),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
         decoration: BoxDecoration(
           color: active ? AppColors.secondary : Colors.transparent,
-          borderRadius: BorderRadius.circular(7),
+          borderRadius: BorderRadius.circular(4),
         ),
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 12,
+            fontSize: 11.5,
             fontWeight: active ? FontWeight.w700 : FontWeight.w500,
             color: active ? Colors.white : AppColors.textSecondary,
           ),
@@ -250,32 +227,30 @@ class _RecentTransactionsCardState extends State<RecentTransactionsCard> {
   Widget _buildEmptyState() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 16),
-      decoration: BoxDecoration(
-        color: AppColors.background,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.cardBorder),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+      decoration: AppTheme.subtlePanelDecoration(),
       child: const Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
             Icons.receipt_long_outlined,
-            size: 30,
+            size: 24,
             color: AppColors.textMuted,
           ),
           SizedBox(height: 8),
           Text(
-            'No transactions recorded yet',
+            'No recent transactions found.',
             style: TextStyle(
-              fontSize: 13.5,
+              fontSize: 13,
               fontWeight: FontWeight.w600,
               color: AppColors.textPrimary,
             ),
           ),
           SizedBox(height: 3),
           Text(
-            'Sales from POS Counter and supplier purchases will appear here automatically.',
-            style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+            'Sales invoices and supplier purchases will appear here.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 11.5, color: AppColors.textSecondary),
           ),
         ],
       ),
@@ -294,12 +269,7 @@ class _TableHeaderCell extends StatelessWidget {
     return Text(
       text,
       textAlign: alignRight ? TextAlign.right : TextAlign.left,
-      style: const TextStyle(
-        fontSize: 10.5,
-        fontWeight: FontWeight.w700,
-        color: AppColors.textMuted,
-        letterSpacing: 0.7,
-      ),
+      style: AppTheme.tableHeaderStyle,
     );
   }
 }
@@ -333,7 +303,7 @@ class _TransactionRowState extends State<_TransactionRow> {
       onExit: (_) => setState(() => _hovered = false),
       child: Container(
         color: _hovered ? AppColors.surfaceHover : Colors.transparent,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Row(
           children: [
             // Reference & Type
@@ -343,14 +313,14 @@ class _TransactionRowState extends State<_TransactionRow> {
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 3,
+                      horizontal: 6,
+                      vertical: 2.5,
                     ),
                     decoration: BoxDecoration(
                       color: isSale
                           ? AppColors.primaryLight
                           : AppColors.surfaceSubtle,
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(4),
                       border: Border.all(
                         color: isSale
                             ? AppColors.accentSoft
@@ -365,7 +335,7 @@ class _TransactionRowState extends State<_TransactionRow> {
                         color: isSale
                             ? AppColors.primaryDark
                             : AppColors.secondary,
-                        letterSpacing: 0.5,
+                        letterSpacing: 0.4,
                       ),
                     ),
                   ),
@@ -420,7 +390,7 @@ class _TransactionRowState extends State<_TransactionRow> {
               ),
             ),
 
-            // Party
+            // Customer / Supplier
             Expanded(
               flex: 18,
               child: Padding(
@@ -453,26 +423,26 @@ class _TransactionRowState extends State<_TransactionRow> {
               ),
             ),
 
-            // Status Pill (distinguishes Partially Returned vs Fully Returned)
+            // Status Tag
             Expanded(
               flex: 16,
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3.5,
+                    horizontal: 7,
+                    vertical: 3,
                   ),
                   decoration: BoxDecoration(
                     color: statusStyle.bg,
-                    borderRadius: BorderRadius.circular(20),
+                    borderRadius: BorderRadius.circular(4),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Container(
-                        width: 5.5,
-                        height: 5.5,
+                        width: 5,
+                        height: 5,
                         decoration: BoxDecoration(
                           color: statusStyle.fg,
                           shape: BoxShape.circle,
@@ -506,7 +476,7 @@ class _TransactionRowState extends State<_TransactionRow> {
                   Text(
                     DashboardFormatters.currency(item.amount),
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: 12.5,
                       fontWeight: FontWeight.w700,
                       color: item.isReturnedSale ||
                               item.purchaseReturnState ==
@@ -567,7 +537,7 @@ class _TransactionRowState extends State<_TransactionRow> {
                     ? IconButton(
                         icon: const Icon(
                           Icons.print_outlined,
-                          size: 18,
+                          size: 17,
                           color: AppColors.textSecondary,
                         ),
                         tooltip: 'Preview & Print Invoice',
@@ -632,4 +602,3 @@ class _StatusStyle {
 
   const _StatusStyle({required this.fg, required this.bg});
 }
-

@@ -18,8 +18,8 @@ class DashboardQuickAction {
   });
 }
 
-/// Compact, traditional desktop ERP dashboard toolbar combining active business
-/// context, date range filter controls, and business-specific quick actions.
+/// Clean desktop ERP dashboard header bar combining title, description,
+/// quick actions, and date-range selector without redundant period badges.
 class DashboardToolbar extends StatelessWidget {
   final String title;
   final String subtitle;
@@ -51,55 +51,28 @@ class DashboardToolbar extends StatelessWidget {
     ];
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
       decoration: AppTheme.cardDecoration(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           LayoutBuilder(
             builder: (context, constraints) {
-              final bool isWide = constraints.maxWidth >= 820;
+              final bool isWide = constraints.maxWidth >= 780;
 
               final titleBlock = Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          title,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimary,
-                            letterSpacing: -0.2,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.primaryLight,
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: AppColors.accentSoft),
-                        ),
-                        child: Text(
-                          rangeDescription,
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.primaryDark,
-                          ),
-                        ),
-                      ),
-                    ],
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                      letterSpacing: -0.2,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 2),
                   Text(
@@ -123,13 +96,17 @@ class DashboardToolbar extends StatelessWidget {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.primary,
                         foregroundColor: Colors.white,
+                        elevation: 0,
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 13,
+                          horizontal: 14,
                           vertical: 9,
                         ),
                         minimumSize: const Size(0, 34),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                        ),
                         textStyle: const TextStyle(
-                          fontSize: 12,
+                          fontSize: 12.5,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -147,12 +124,15 @@ class DashboardToolbar extends StatelessWidget {
                       foregroundColor: AppColors.textPrimary,
                       side: const BorderSide(color: AppColors.cardBorder),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 11,
+                        horizontal: 12,
                         vertical: 9,
                       ),
                       minimumSize: const Size(0, 34),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                      ),
                       textStyle: const TextStyle(
-                        fontSize: 12,
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -165,7 +145,7 @@ class DashboardToolbar extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     Expanded(child: titleBlock),
-                    const SizedBox(width: 14),
+                    const SizedBox(width: 16),
                     actionsBlock,
                   ],
                 );
@@ -192,7 +172,7 @@ class DashboardToolbar extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               const Text(
-                'Range:',
+                'Period:',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -204,6 +184,7 @@ class DashboardToolbar extends StatelessWidget {
                 child: Wrap(
                   spacing: 6,
                   runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     ...presets.map((preset) {
                       final active = selectedPreset == preset;
@@ -215,8 +196,8 @@ class DashboardToolbar extends StatelessWidget {
                     }),
                     _DateRangeButton(
                       label: selectedPreset == DashboardDatePreset.custom
-                          ? 'Custom ($rangeDescription)'
-                          : 'Custom...',
+                          ? 'Custom: $rangeDescription'
+                          : 'Custom',
                       active: selectedPreset == DashboardDatePreset.custom,
                       onTap: onPickCustomRange,
                     ),
@@ -251,7 +232,7 @@ class _DateRangeButton extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppTheme.radiusSm),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5.5),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(AppTheme.radiusSm),
             border: Border.all(
@@ -261,7 +242,7 @@ class _DateRangeButton extends StatelessWidget {
           child: Text(
             label,
             style: TextStyle(
-              fontSize: 11.5,
+              fontSize: 12,
               fontWeight: active ? FontWeight.w700 : FontWeight.w500,
               color: active ? Colors.white : AppColors.textSecondary,
             ),
@@ -271,4 +252,3 @@ class _DateRangeButton extends StatelessWidget {
     );
   }
 }
-

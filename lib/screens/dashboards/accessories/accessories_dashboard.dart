@@ -14,20 +14,15 @@ import '../../../widgets/dashboard/top_selling_products_card.dart';
 
 /// Mobile & Laptop Accessories Shop Dashboard.
 ///
-/// KPI Cards (1 row on desktop):
-/// 1. Today's Sales
-/// 2. Total Products
-/// 3. Low Stock
-/// 4. Inventory Value (purchase-cost valuation of current stock)
-///
-/// Widgets (in exact required order):
-/// 1. Sales & Purchase Performance
-/// 2. Low Stock Alerts
-/// 3. Top-Selling Accessories
-/// 4. Brand Performance
-/// 5. Category-wise Stock
-/// 6. Recent Transactions
-/// 7. Customer Outstanding Balances
+/// Layout Order:
+/// 1. Dashboard Header, Quick Actions & Date Range Selector
+/// 2. Four KPI Cards in One Row
+/// 3. Sales & Purchase Performance (Full-width)
+/// 4. Low Stock Alerts (Full-width)
+/// 5. Top-Selling Products + Brand Performance (Balanced two-column row)
+/// 6. Category-wise Stock (Full-width)
+/// 7. Recent Transactions (Full-width)
+/// 8. Customer Outstanding Balances (Full-width)
 class AccessoriesDashboard extends StatelessWidget {
   final DashboardViewData data;
   final DashboardDatePreset selectedPreset;
@@ -40,6 +35,9 @@ class AccessoriesDashboard extends StatelessWidget {
   final ValueChanged<Product> onRestockProduct;
   final ValueChanged<Sale> onPrintInvoice;
   final ValueChanged<String> onNavigate;
+  final VoidCallback? onAssignBrand;
+  final VoidCallback? onAssignCategory;
+  final ValueChanged<String>? onOpenCategory;
 
   const AccessoriesDashboard({
     super.key,
@@ -54,6 +52,9 @@ class AccessoriesDashboard extends StatelessWidget {
     required this.onRestockProduct,
     required this.onPrintInvoice,
     required this.onNavigate,
+    this.onAssignBrand,
+    this.onAssignCategory,
+    this.onOpenCategory,
   });
 
   @override
@@ -63,11 +64,11 @@ class AccessoriesDashboard extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Compact ERP Toolbar with Date Range & Quick Actions
+        // 1. Dashboard Header, Quick Actions & Date Range Selector
         DashboardToolbar(
-          title: 'Mobile & Laptop Accessories Dashboard',
+          title: 'Accessories Dashboard',
           subtitle:
-              'Daily sales, stock alerts, brand & category performance, and customer balances',
+              'Monitor sales, inventory, brand performance and customer balances.',
           selectedPreset: selectedPreset,
           rangeDescription: data.rangeDescription,
           onPresetSelected: onPresetSelected,
@@ -80,17 +81,17 @@ class AccessoriesDashboard extends StatelessWidget {
               isPrimary: true,
             ),
             DashboardQuickAction(
-              label: 'Add Accessory',
+              label: 'Add Product',
               icon: Icons.add_box_outlined,
               onPressed: onAddProduct,
             ),
             DashboardQuickAction(
-              label: 'Purchases',
+              label: 'New Purchase',
               icon: Icons.shopping_bag_outlined,
               onPressed: onAddPurchase,
             ),
             DashboardQuickAction(
-              label: 'Udhaar Khata',
+              label: 'Customer Balances',
               icon: Icons.people_outline_rounded,
               onPressed: onOpenCustomers,
             ),
@@ -99,79 +100,68 @@ class AccessoriesDashboard extends StatelessWidget {
 
         const SizedBox(height: 16),
 
-        // Four Compact KPI Cards in One Desktop Row
+        // 2. Four Compact KPI Cards in One Desktop Row
         _buildKpiRow(alertTotal),
 
         const SizedBox(height: 16),
 
-        // Widgets 1 & 2: Sales & Purchase Performance + Low Stock Alerts
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final salesPurchaseChart = SalesPurchaseChart(
-              buckets: data.chartBuckets,
-              rangeDescription: data.rangeDescription,
-              totalSales: data.periodSales,
-              totalNetPurchases: data.periodNetPurchases,
-              totalSalesProfit: data.periodSalesProfit,
-            );
-            final lowStockAlerts = StockAlertsCard(
-              allAlertProducts: data.allAlertProducts,
-              outOfStockProducts: data.outOfStockProducts,
-              lowStockOnlyProducts: data.lowStockOnlyProducts,
-              onRestock: onRestockProduct,
-              onViewAll: () => onNavigate('/low_stocks'),
-            );
-
-            if (constraints.maxWidth >= 1060) {
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(flex: 7, child: salesPurchaseChart),
-                  const SizedBox(width: 16),
-                  Expanded(flex: 4, child: lowStockAlerts),
-                ],
-              );
-            }
-            return Column(
-              children: [
-                salesPurchaseChart,
-                const SizedBox(height: 16),
-                lowStockAlerts,
-              ],
-            );
-          },
+        // 3. Sales & Purchase Performance (Full-width)
+        SalesPurchaseChart(
+          buckets: data.chartBuckets,
+          rangeDescription: data.rangeDescription,
+          totalSales: data.periodSales,
+          totalNetPurchases: data.periodNetPurchases,
+          totalSalesProfit: data.periodSalesProfit,
         ),
 
         const SizedBox(height: 16),
 
-        // Widgets 3 & 4: Top-Selling Accessories + Brand Performance
+        // 4. Low Stock Alerts
+        StockAlertsCard(
+          allAlertProducts: data.allAlertProducts,
+          outOfStockProducts: data.outOfStockProducts,
+          lowStockOnlyProducts: data.lowStockOnlyProducts,
+          onRestock: onRestockProduct,
+          onViewAll: () => onNavigate('/low_stocks'),
+        ),
+
+        const SizedBox(height: 16),
+
+        // 5. Top-Selling Products + Brand Performance (Balanced equal-height row)
         LayoutBuilder(
           builder: (context, constraints) {
-            final topAccessories = TopSellingProductsCard(
-              title: 'Top-Selling Accessories',
+            final bool sideBySide = constraints.maxWidth >= 760;
+
+            final topProducts = TopSellingProductsCard(
+              title: 'Top-Selling Products',
               products: data.topSellingProducts,
               rangeDescription: data.rangeDescription,
               onViewProducts: () => onNavigate('/products'),
+              expandBody: sideBySide,
             );
             final brandPerformance = AccessoriesBrandPerformanceCard(
               brands: data.brandPerformance,
               rangeDescription: data.rangeDescription,
-              onViewProducts: () => onNavigate('/products'),
+              onViewBrands: () => onNavigate('/products'),
+              onAssignBrands: onAssignBrand ?? () => onNavigate('/products'),
+              expandBody: sideBySide,
             );
 
-            if (constraints.maxWidth >= 960) {
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: topAccessories),
-                  const SizedBox(width: 16),
-                  Expanded(child: brandPerformance),
-                ],
+            if (sideBySide) {
+              return IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: topProducts),
+                    const SizedBox(width: 16),
+                    Expanded(child: brandPerformance),
+                  ],
+                ),
               );
             }
             return Column(
               children: [
-                topAccessories,
+                topProducts,
                 const SizedBox(height: 16),
                 brandPerformance,
               ],
@@ -181,15 +171,23 @@ class AccessoriesDashboard extends StatelessWidget {
 
         const SizedBox(height: 16),
 
-        // Widget 5: Category-wise Stock
+        // 6. Category-wise Stock (Full-width below Top-Selling & Brand Performance)
         AccessoriesCategoryStockCard(
           categories: data.categoryStock,
           onOpenCatalog: () => onNavigate('/products'),
+          onCategoryTap: (categoryName) {
+            if (onOpenCategory != null) {
+              onOpenCategory!(categoryName);
+            } else {
+              onNavigate('/products');
+            }
+          },
+          onAssignCategory: onAssignCategory ?? () => onNavigate('/products'),
         ),
 
         const SizedBox(height: 16),
 
-        // Widget 6: Recent Transactions
+        // 7. Recent Transactions (Full-width)
         RecentTransactionsCard(
           transactions: data.recentTransactions,
           onPrintInvoice: onPrintInvoice,
@@ -199,7 +197,7 @@ class AccessoriesDashboard extends StatelessWidget {
 
         const SizedBox(height: 16),
 
-        // Widget 7: Customer Outstanding Balances
+        // 8. Customer Outstanding Balances (Full-width)
         OutstandingBalancesCard(
           totalReceivables: data.totalReceivables,
           totalPayables: data.totalPayables,
@@ -218,22 +216,20 @@ class AccessoriesDashboard extends StatelessWidget {
         title: "Today's Sales",
         value: DashboardFormatters.currency(data.todaySales),
         subtitle:
-            '${data.todaySalesCount} order${data.todaySalesCount == 1 ? '' : 's'} today • Profit: ${DashboardFormatters.currency(data.todaySalesProfit)}',
+            '${data.todaySalesCount} sale${data.todaySalesCount == 1 ? '' : 's'} today • Profit: ${DashboardFormatters.currency(data.todaySalesProfit)}',
         icon: Icons.payments_outlined,
         accentColor: AppColors.primary,
         iconBgColor: AppColors.primaryLight,
-        badgeText: 'Today',
         onTap: () => onNavigate('/sales'),
       ),
       DashboardKpiCard(
         title: 'Total Products',
         value: '${data.totalProducts}',
         subtitle:
-            '${data.inStockCount} healthy • ${data.totalStockUnits} units in stock',
+            '${data.inStockCount} healthy • ${data.totalStockUnits} unit${data.totalStockUnits == 1 ? '' : 's'} available',
         icon: Icons.devices_other_outlined,
         accentColor: AppColors.secondary,
         iconBgColor: AppColors.surfaceSubtle,
-        badgeText: 'Current Stock',
         onTap: () => onNavigate('/products'),
       ),
       DashboardKpiCard(
@@ -245,25 +241,22 @@ class AccessoriesDashboard extends StatelessWidget {
         accentColor: alertTotal > 0 ? AppColors.danger : AppColors.success,
         iconBgColor:
             alertTotal > 0 ? AppColors.dangerLight : AppColors.successLight,
-        badgeText: alertTotal > 0 ? 'Reorder Needed' : 'Healthy',
         onTap: () => onNavigate('/low_stocks'),
       ),
       DashboardKpiCard(
         title: 'Inventory Value',
         value: DashboardFormatters.currency(data.inventoryCostValue),
-        subtitle:
-            'Purchase-cost stock value • ${data.categoryStock.length} categories',
+        subtitle: 'Estimated purchase cost of available inventory',
         icon: Icons.account_balance_wallet_outlined,
         accentColor: AppColors.success,
         iconBgColor: AppColors.successLight,
-        badgeText: 'Cost Valuation',
         onTap: () => onNavigate('/products'),
       ),
     ];
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth >= 1040) {
+        if (constraints.maxWidth >= 760) {
           return Row(
             children: [
               for (int i = 0; i < cards.length; i++) ...[
@@ -273,7 +266,7 @@ class AccessoriesDashboard extends StatelessWidget {
             ],
           );
         }
-        if (constraints.maxWidth >= 600) {
+        if (constraints.maxWidth >= 500) {
           return Column(
             children: [
               Row(

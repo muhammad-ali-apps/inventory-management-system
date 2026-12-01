@@ -173,6 +173,18 @@ class ShopProfileService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Restore in-memory and persisted shop profile fields back to defaults
+  Future<void> resetToDefaults() async {
+    _shopName = AppStrings.appName;
+    _shopTagline = 'POS & Inventory Management System';
+    _shopAddress = AppStrings.shopAddress;
+    _shopPhone = AppStrings.shopPhone;
+    _logoBase64 = null;
+    _logoBytes = null;
+    _isInitialized = false;
+    await init();
+  }
+
   /// Widget helper to render the brand logo or initials badge anywhere
   Widget buildLogoWidget({
     double size = 44,

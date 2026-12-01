@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../utils/constants.dart';
 import 'compatibility_models.dart';
 import 'customer_model.dart';
 import 'product_model.dart';
@@ -66,6 +67,7 @@ class TopSellingProductStat {
   final String key;
   final int? productId;
   final String productName;
+  final String? brand;
   final int unitsSold;
   final double revenue;
   final double profit;
@@ -74,6 +76,7 @@ class TopSellingProductStat {
     required this.key,
     this.productId,
     required this.productName,
+    this.brand,
     required this.unitsSold,
     required this.revenue,
     required this.profit,
@@ -85,6 +88,7 @@ class BrandPerformanceStat {
   final String brand;
   final int productCount;
   final int totalStockUnits;
+  final double stockValue;
   final int unitsSold;
   final double revenue;
   final double profit;
@@ -93,6 +97,7 @@ class BrandPerformanceStat {
     required this.brand,
     required this.productCount,
     required this.totalStockUnits,
+    required this.stockValue,
     required this.unitsSold,
     required this.revenue,
     required this.profit,
@@ -118,14 +123,16 @@ class CategoryStockStat {
     required this.costValue,
   });
 
+  bool get isUncategorized => categoryName.trim().toLowerCase() == 'uncategorized';
+
   String get groupLabel {
     switch (groupType) {
       case 'mobile':
-        return 'Mobile';
+        return 'Mobile Accessories';
       case 'laptop':
-        return 'Laptop';
+        return 'Laptop Accessories';
       default:
-        return 'General';
+        return isUncategorized ? 'Unassigned' : 'General';
     }
   }
 }
@@ -334,7 +341,8 @@ class DashboardFormatters {
   static final DateFormat _dateTime = DateFormat('dd MMM, hh:mm a');
 
   static String currency(double amount, {bool showDecimals = false}) {
-    final prefix = amount < 0 ? '-Rs ' : 'Rs ';
+    final symbol = AppStrings.currency;
+    final prefix = amount < 0 ? '-$symbol ' : '$symbol ';
     final absVal = amount.abs();
     return '$prefix${showDecimals ? _decCurrency.format(absVal) : _intCurrency.format(absVal)}';
   }
@@ -655,7 +663,8 @@ class DashboardAnalytics {
     final recentTransactions = combined.take(15).toList();
 
     // 6. Top-Selling Accessories & Brand Performance
-    final topSellingProducts = _computeTopSellingProducts(periodValidSales);
+    final topSellingProducts =
+        _computeTopSellingProducts(periodValidSales, products);
     final brandPerformance =
         _computeBrandPerformance(products, topSellingProducts);
 
@@ -732,14 +741,25 @@ class DashboardAnalytics {
           ? p.category!.trim()
           : 'Uncategorized';
       final lower = rawCat.toLowerCase();
-      final groupType = groupByLowerName[lower] ??
-          (lower.contains('laptop') ||
-                  lower.contains('keyboard') ||
-                  lower.contains('ram') ||
-                  lower.contains('ssd') ||
-                  lower.contains('hub')
-              ? 'laptop'
-              : (p.deviceType == 'laptop' ? 'laptop' : 'mobile'));
+      final String groupType;
+      if (rawCat == 'Uncategorized') {
+        if (p.deviceType == 'mobile') {
+          groupType = 'mobile';
+        } else if (p.deviceType == 'laptop') {
+          groupType = 'laptop';
+        } else {
+          groupType = 'other';
+        }
+      } else {
+        groupType = groupByLowerName[lower] ??
+            (lower.contains('laptop') ||
+                    lower.contains('keyboard') ||
+                    lower.contains('ram') ||
+                    lower.contains('ssd') ||
+                    lower.contains('hub')
+                ? 'laptop'
+                : (p.deviceType == 'laptop' ? 'laptop' : 'mobile'));
+      }
 
       final agg = aggMap.putIfAbsent(
         rawCat,
@@ -791,7 +811,9 @@ class DashboardAnalytics {
 
       final agg = map.putIfAbsent(rawBrand, () => _MutableBrandAgg(rawBrand));
       agg.productCount++;
-      agg.totalStockUnits += p.currentQuantity > 0 ? p.currentQuantity : 0;
+      final qty = p.currentQuantity > 0 ? p.currentQuantity : 0;
+      agg.totalStockUnits += qty;
+      agg.stockValue += qty * p.buyingPrice;
     }
 
     for (final stat in topProducts) {
@@ -814,6 +836,7 @@ class DashboardAnalytics {
             brand: a.brand,
             productCount: a.productCount,
             totalStockUnits: a.totalStockUnits,
+            stockValue: a.stockValue,
             unitsSold: a.unitsSold,
             revenue: a.revenue,
             profit: a.profit,
@@ -824,6 +847,8 @@ class DashboardAnalytics {
     result.sort((a, b) {
       final revCmp = b.revenue.compareTo(a.revenue);
       if (revCmp != 0) return revCmp;
+      final stockCmp = b.stockValue.compareTo(a.stockValue);
+      if (stockCmp != 0) return stockCmp;
       return b.totalStockUnits.compareTo(a.totalStockUnits);
     });
     return result;
@@ -833,7 +858,17 @@ class DashboardAnalytics {
   /// and exact profit reconciliation against `sale.profit`.
   static List<TopSellingProductStat> _computeTopSellingProducts(
     List<Sale> validSales,
+    List<Product> products,
   ) {
+    final Map<int, String> brandById = {};
+    final Map<String, String> brandByName = {};
+    for (final p in products) {
+      final b = p.brand?.trim() ?? '';
+      if (b.isEmpty) continue;
+      if (p.id != null) brandById[p.id!] = b;
+      brandByName[p.name.trim().toLowerCase()] = b;
+    }
+
     final Map<String, _MutableProductAgg> aggMap = {};
 
     for (final sale in validSales) {
@@ -891,18 +926,19 @@ class DashboardAnalytics {
       }
     }
 
-    final results = aggMap.values
-        .map(
-          (a) => TopSellingProductStat(
-            key: a.key,
-            productId: a.productId,
-            productName: a.productName,
-            unitsSold: a.unitsSold,
-            revenue: a.revenue,
-            profit: a.profit,
-          ),
-        )
-        .toList();
+    final results = aggMap.values.map((a) {
+      final brand = (a.productId != null ? brandById[a.productId!] : null) ??
+          brandByName[a.productName.trim().toLowerCase()];
+      return TopSellingProductStat(
+        key: a.key,
+        productId: a.productId,
+        productName: a.productName,
+        brand: brand,
+        unitsSold: a.unitsSold,
+        revenue: a.revenue,
+        profit: a.profit,
+      );
+    }).toList();
 
     results.sort((a, b) => b.revenue.compareTo(a.revenue));
     return results;
@@ -1343,6 +1379,7 @@ class _MutableBrandAgg {
   final String brand;
   int productCount = 0;
   int totalStockUnits = 0;
+  double stockValue = 0.0;
   int unitsSold = 0;
   double revenue = 0.0;
   double profit = 0.0;

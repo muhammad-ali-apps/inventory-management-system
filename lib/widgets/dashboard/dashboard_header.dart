@@ -15,6 +15,7 @@ class DashboardHeader extends StatelessWidget {
   final ValueChanged<GlobalSearchResult>? onSearchResultSelected;
   final ValueChanged<DashboardNotificationItem>? onNotificationSelected;
   final VoidCallback onRefresh;
+  final VoidCallback? onResetData;
   final VoidCallback onOpenStoreSettings;
   final ValueChanged<String> onNavigate;
 
@@ -27,6 +28,7 @@ class DashboardHeader extends StatelessWidget {
     this.onSearchResultSelected,
     this.onNotificationSelected,
     required this.onRefresh,
+    this.onResetData,
     required this.onOpenStoreSettings,
     required this.onNavigate,
   });
@@ -94,7 +96,7 @@ class DashboardHeader extends StatelessWidget {
 
               // Clean Profile Avatar Only (opens existing quick menu on click)
               PopupMenuButton<String>(
-                tooltip: profile.shopName,
+                tooltip: 'Business Profile',
                 offset: const Offset(0, 44),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
@@ -115,8 +117,8 @@ class DashboardHeader extends StatelessWidget {
                     case 'reports':
                       onNavigate('/reports');
                       break;
-                    case 'refresh':
-                      onRefresh();
+                    case 'reset_data':
+                      (onResetData ?? onRefresh)();
                       break;
                   }
                 },
@@ -206,16 +208,22 @@ class DashboardHeader extends StatelessWidget {
                   ),
                   const PopupMenuDivider(),
                   const PopupMenuItem<String>(
-                    value: 'refresh',
+                    value: 'reset_data',
                     child: Row(
                       children: [
                         Icon(
-                          Icons.refresh_rounded,
+                          Icons.delete_sweep_outlined,
                           size: 17,
-                          color: AppColors.textSecondary,
+                          color: AppColors.danger,
                         ),
                         SizedBox(width: 10),
-                        Text('Refresh Data'),
+                        Text(
+                          'Reset Data',
+                          style: TextStyle(
+                            color: AppColors.danger,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ],
                     ),
                   ),

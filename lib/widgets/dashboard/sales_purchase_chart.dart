@@ -1,9 +1,10 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../../core/theme/app_theme.dart';
 import '../../models/dashboard_models.dart';
 import '../../utils/constants.dart';
 
-enum _ChartDisplayMode { bars, area }
+enum _ChartDisplayMode { bars, line }
 
 class SalesPurchaseChart extends StatefulWidget {
   final List<DashboardChartBucket> buckets;
@@ -31,91 +32,94 @@ class _SalesPurchaseChartState extends State<SalesPurchaseChart> {
 
   static const double _leftAxisWidth = 54.0;
   static const double _rightPadding = 16.0;
-  static const double _topPadding = 16.0;
-  static const double _bottomAxisHeight = 30.0;
+  static const double _topPadding = 14.0;
+  static const double _bottomAxisHeight = 28.0;
 
   @override
   Widget build(BuildContext context) {
     final bool hasAnyData = widget.buckets.any(
-      (b) => b.salesTotal > 0 || b.netPurchasesTotal != 0 || b.grossPurchasesTotal > 0,
+      (b) =>
+          b.salesTotal > 0 ||
+          b.netPurchasesTotal != 0 ||
+          b.grossPurchasesTotal > 0,
     );
-    final double netCashFlow = widget.totalSales - widget.totalNetPurchases;
+    final double salesMinusPurchases =
+        widget.totalSales - widget.totalNetPurchases;
 
     return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.cardBorder),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.secondary.withValues(alpha: 0.025),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
+      padding: const EdgeInsets.all(18),
+      decoration: AppTheme.cardDecoration(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header Row
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 10,
-            children: [
-              Column(
+          // Header Row: Title + Legend + Bar/Line Toggle
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final bool isWide = constraints.maxWidth >= 680;
+              const titleBlock = Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Sales & Purchase Performance',
-                    style: TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary,
-                      letterSpacing: -0.2,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
                   Text(
-                    'Sales vs. Net Purchases • ${widget.rangeDescription}',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppColors.textSecondary,
-                    ),
+                    'Sales & Purchase Performance',
+                    style: AppTheme.cardTitleStyle,
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    'Track sales, purchases and profit over time.',
+                    style: AppTheme.cardSubtitleStyle,
                   ),
                 ],
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
+              );
+
+              final controls = Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 14,
+                runSpacing: 8,
                 children: [
-                  _LegendDot(color: AppColors.primary, label: 'Sales'),
-                  const SizedBox(width: 14),
-                  _LegendDot(color: AppColors.navyMuted, label: 'Net Purchases'),
-                  const SizedBox(width: 16),
+                  const _LegendDot(color: AppColors.primary, label: 'Sales'),
+                  const _LegendDot(
+                    color: AppColors.navyMuted,
+                    label: 'Net Purchases',
+                  ),
                   _ModeToggle(
                     mode: _mode,
                     onChanged: (m) => setState(() => _mode = m),
                   ),
                 ],
-              ),
-            ],
+              );
+
+              if (isWide) {
+                return Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    const Expanded(child: titleBlock),
+                    const SizedBox(width: 12),
+                    controls,
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  titleBlock,
+                  const SizedBox(height: 10),
+                  controls,
+                ],
+              );
+            },
           ),
 
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
 
-          // Summary Strip
+          // Aligned Summary Figures Strip
           Container(
+            width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: AppColors.background,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppColors.cardBorder),
-            ),
+            decoration: AppTheme.subtlePanelDecoration(),
             child: Wrap(
-              spacing: 24,
-              runSpacing: 8,
+              spacing: 28,
+              runSpacing: 10,
               children: [
                 _MiniSummaryItem(
                   label: 'Period Sales',
@@ -128,9 +132,11 @@ class _SalesPurchaseChartState extends State<SalesPurchaseChart> {
                   color: AppColors.secondary,
                 ),
                 _MiniSummaryItem(
-                  label: 'Net Flow',
-                  value: DashboardFormatters.currency(netCashFlow),
-                  color: netCashFlow >= 0 ? AppColors.success : AppColors.danger,
+                  label: 'Sales - Net Purchases',
+                  value: DashboardFormatters.currency(salesMinusPurchases),
+                  color: salesMinusPurchases >= 0
+                      ? AppColors.textPrimary
+                      : AppColors.danger,
                 ),
                 _MiniSummaryItem(
                   label: 'Sales Profit',
@@ -143,11 +149,11 @@ class _SalesPurchaseChartState extends State<SalesPurchaseChart> {
             ),
           ),
 
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
-          // Chart Area
+          // Compact Full-Width Chart Area
           SizedBox(
-            height: 250,
+            height: 215,
             child: !hasAnyData
                 ? _buildEmptyChartState()
                 : LayoutBuilder(
@@ -162,7 +168,8 @@ class _SalesPurchaseChartState extends State<SalesPurchaseChart> {
                       return MouseRegion(
                         onExit: (_) => setState(() => _hoveredIndex = null),
                         onHover: (event) {
-                          final localX = event.localPosition.dx - _leftAxisWidth;
+                          final localX =
+                              event.localPosition.dx - _leftAxisWidth;
                           if (localX < 0 ||
                               localX > plotWidth ||
                               widget.buckets.isEmpty) {
@@ -221,7 +228,7 @@ class _SalesPurchaseChartState extends State<SalesPurchaseChart> {
     required double totalWidth,
     required double plotWidth,
   }) {
-    const double tooltipWidth = 212;
+    const double tooltipWidth = 224;
     final double step = plotWidth / totalBuckets;
     final double centerX = _leftAxisWidth + (index + 0.5) * step;
     double left = centerX - (tooltipWidth / 2);
@@ -236,17 +243,11 @@ class _SalesPurchaseChartState extends State<SalesPurchaseChart> {
       child: IgnorePointer(
         child: Container(
           width: tooltipWidth,
-          padding: const EdgeInsets.all(11),
+          padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
             color: AppColors.secondary,
-            borderRadius: BorderRadius.circular(10),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.18),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
-              ),
-            ],
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            border: Border.all(color: AppColors.sidebarDivider),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -289,10 +290,10 @@ class _SalesPurchaseChartState extends State<SalesPurchaseChart> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
-                    'Net Flow',
+                    'Sales - Net Purchases',
                     style: TextStyle(
                       color: AppColors.sidebarTextMuted,
-                      fontSize: 10.5,
+                      fontSize: 10,
                     ),
                   ),
                   Text(
@@ -303,6 +304,7 @@ class _SalesPurchaseChartState extends State<SalesPurchaseChart> {
                           : const Color(0xFFFDA4AF),
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ],
@@ -316,41 +318,31 @@ class _SalesPurchaseChartState extends State<SalesPurchaseChart> {
 
   Widget _buildEmptyChartState() {
     return Container(
-      decoration: BoxDecoration(
-        color: AppColors.background,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.cardBorder),
-      ),
-      child: Center(
+      width: double.infinity,
+      decoration: AppTheme.subtlePanelDecoration(),
+      child: const Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: const BoxDecoration(
-                color: AppColors.primaryLight,
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.bar_chart_rounded,
-                size: 28,
-                color: AppColors.primary,
-              ),
+            Icon(
+              Icons.bar_chart_rounded,
+              size: 26,
+              color: AppColors.textMuted,
             ),
-            const SizedBox(height: 10),
-            const Text(
-              'No sales or purchases recorded in this period',
+            SizedBox(height: 8),
+            Text(
+              'No sales or purchases recorded for this period.',
               style: TextStyle(
-                fontSize: 13.5,
+                fontSize: 13,
                 fontWeight: FontWeight.w600,
                 color: AppColors.textPrimary,
               ),
             ),
-            const SizedBox(height: 4),
-            const Text(
-              'Try switching the date range filter or record a transaction.',
+            SizedBox(height: 3),
+            Text(
+              'Record a sale or purchase, or select another date range.',
               style: TextStyle(
-                fontSize: 12,
+                fontSize: 11.5,
                 color: AppColors.textSecondary,
               ),
             ),
@@ -386,8 +378,10 @@ class _SalesPurchaseChartPainter extends CustomPainter {
 
     final double plotLeft = leftAxisWidth;
     final double plotTop = topPadding;
-    final double plotWidth = math.max(1.0, size.width - leftAxisWidth - rightPadding);
-    final double plotHeight = math.max(1.0, size.height - topPadding - bottomAxisHeight);
+    final double plotWidth =
+        math.max(1.0, size.width - leftAxisWidth - rightPadding);
+    final double plotHeight =
+        math.max(1.0, size.height - topPadding - bottomAxisHeight);
     final double plotBottom = plotTop + plotHeight;
 
     double maxVal = 0.0;
@@ -397,10 +391,9 @@ class _SalesPurchaseChartPainter extends CustomPainter {
     }
     if (maxVal <= 0) maxVal = 1000.0;
 
-    // Nice rounded ceiling for clean Y-axis ticks
     final double niceMax = _niceCeiling(maxVal);
 
-    // 1. Horizontal Gridlines + Y-axis Labels (4 intervals)
+    // Horizontal gridlines & Y-axis labels
     const int gridSteps = 4;
     final Paint gridPaint = Paint()
       ..color = AppColors.cardBorder
@@ -437,28 +430,24 @@ class _SalesPurchaseChartPainter extends CustomPainter {
 
     final double stepX = plotWidth / buckets.length;
 
-    // 2. Hover column backdrop
+    // Hover column highlight
     if (hoveredIndex != null && hoveredIndex! < buckets.length) {
       final double hx = plotLeft + hoveredIndex! * stepX;
       final Paint hoverPaint = Paint()
-        ..color = AppColors.primary.withValues(alpha: 0.05);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(hx + 2, plotTop, math.max(1, stepX - 4), plotHeight),
-          const Radius.circular(6),
-        ),
+        ..color = AppColors.primary.withValues(alpha: 0.06);
+      canvas.drawRect(
+        Rect.fromLTWH(hx + 1, plotTop, math.max(1, stepX - 2), plotHeight),
         hoverPaint,
       );
     }
 
-    // 3. Draw Series
     if (mode == _ChartDisplayMode.bars) {
       _paintBars(canvas, plotLeft, plotBottom, plotHeight, stepX, niceMax);
     } else {
-      _paintAreaLines(canvas, plotLeft, plotBottom, plotHeight, stepX, niceMax);
+      _paintLines(canvas, plotLeft, plotBottom, plotHeight, stepX, niceMax);
     }
 
-    // 4. X-axis Labels (auto-skip if crowded)
+    // X-axis labels
     final int labelSkip = buckets.length > 10 ? 2 : 1;
     for (int i = 0; i < buckets.length; i++) {
       if (i % labelSkip != 0 && i != buckets.length - 1) continue;
@@ -477,7 +466,7 @@ class _SalesPurchaseChartPainter extends CustomPainter {
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: stepX * labelSkip + 12);
 
-      tp.paint(canvas, Offset(cx - tp.width / 2, plotBottom + 8));
+      tp.paint(canvas, Offset(cx - tp.width / 2, plotBottom + 7));
     }
   }
 
@@ -489,7 +478,7 @@ class _SalesPurchaseChartPainter extends CustomPainter {
     double stepX,
     double niceMax,
   ) {
-    final double groupWidth = math.min(44.0, stepX * 0.64);
+    final double groupWidth = math.min(42.0, stepX * 0.6);
     const double gap = 4.0;
     final double barWidth = math.max(5.0, (groupWidth - gap) / 2);
 
@@ -503,11 +492,9 @@ class _SalesPurchaseChartPainter extends CustomPainter {
       final bool isHover = hoveredIndex == i;
       final double cx = plotLeft + (i + 0.5) * stepX;
 
-      final double salesVal = math.max(0.0, b.salesTotal);
-      final double purchaseVal = math.max(0.0, b.netPurchasesTotal);
-
-      final double salesH = (salesVal / niceMax) * plotHeight;
-      final double purchaseH = (purchaseVal / niceMax) * plotHeight;
+      final double salesH = (math.max(0.0, b.salesTotal) / niceMax) * plotHeight;
+      final double purchaseH =
+          (math.max(0.0, b.netPurchasesTotal) / niceMax) * plotHeight;
 
       if (salesH > 0.5) {
         final rect = RRect.fromRectAndCorners(
@@ -517,8 +504,8 @@ class _SalesPurchaseChartPainter extends CustomPainter {
             barWidth,
             salesH,
           ),
-          topLeft: const Radius.circular(4),
-          topRight: const Radius.circular(4),
+          topLeft: const Radius.circular(3),
+          topRight: const Radius.circular(3),
         );
         canvas.drawRRect(rect, isHover ? salesHoverPaint : salesPaint);
       }
@@ -531,15 +518,15 @@ class _SalesPurchaseChartPainter extends CustomPainter {
             barWidth,
             purchaseH,
           ),
-          topLeft: const Radius.circular(4),
-          topRight: const Radius.circular(4),
+          topLeft: const Radius.circular(3),
+          topRight: const Radius.circular(3),
         );
         canvas.drawRRect(rect, isHover ? purchaseHoverPaint : purchasePaint);
       }
     }
   }
 
-  void _paintAreaLines(
+  void _paintLines(
     Canvas canvas,
     double plotLeft,
     double plotBottom,
@@ -561,22 +548,21 @@ class _SalesPurchaseChartPainter extends CustomPainter {
       purchasePoints.add(Offset(cx, pY));
     }
 
-    _drawSeriesAreaAndStroke(
+    _drawSeriesLine(
       canvas: canvas,
       points: purchasePoints,
       plotBottom: plotBottom,
       color: AppColors.navyMuted,
-      fillAlpha: 0.08,
+      fillAlpha: 0.05,
     );
-    _drawSeriesAreaAndStroke(
+    _drawSeriesLine(
       canvas: canvas,
       points: salesPoints,
       plotBottom: plotBottom,
       color: AppColors.primary,
-      fillAlpha: 0.14,
+      fillAlpha: 0.08,
     );
 
-    // Draw points on hover or if single bucket
     for (int i = 0; i < buckets.length; i++) {
       final bool isHover = hoveredIndex == i || buckets.length == 1;
       if (isHover) {
@@ -586,7 +572,7 @@ class _SalesPurchaseChartPainter extends CustomPainter {
     }
   }
 
-  void _drawSeriesAreaAndStroke({
+  void _drawSeriesLine({
     required Canvas canvas,
     required List<Offset> points,
     required double plotBottom,
@@ -596,11 +582,8 @@ class _SalesPurchaseChartPainter extends CustomPainter {
     if (points.length < 2) return;
 
     final Path linePath = Path()..moveTo(points.first.dx, points.first.dy);
-    for (int i = 0; i < points.length - 1; i++) {
-      final p0 = points[i];
-      final p1 = points[i + 1];
-      final double midX = (p0.dx + p1.dx) / 2;
-      linePath.cubicTo(midX, p0.dy, midX, p1.dy, p1.dx, p1.dy);
+    for (int i = 1; i < points.length; i++) {
+      linePath.lineTo(points[i].dx, points[i].dy);
     }
 
     final Path areaPath = Path.from(linePath)
@@ -609,26 +592,13 @@ class _SalesPurchaseChartPainter extends CustomPainter {
       ..close();
 
     final Paint areaPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          color.withValues(alpha: fillAlpha),
-          color.withValues(alpha: 0.0),
-        ],
-      ).createShader(
-        Rect.fromLTRB(
-          points.first.dx,
-          0,
-          points.last.dx,
-          plotBottom,
-        ),
-      );
+      ..color = color.withValues(alpha: fillAlpha)
+      ..style = PaintingStyle.fill;
     canvas.drawPath(areaPath, areaPaint);
 
     final Paint strokePaint = Paint()
       ..color = color
-      ..strokeWidth = 2.4
+      ..strokeWidth = 2.0
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
@@ -636,16 +606,13 @@ class _SalesPurchaseChartPainter extends CustomPainter {
   }
 
   void _drawPoint(Canvas canvas, Offset center, Color color) {
-    canvas.drawCircle(center, 5.5, Paint()..color = Colors.white);
-    canvas.drawCircle(
-      center,
-      4.0,
-      Paint()..color = color,
-    );
+    canvas.drawCircle(center, 5.0, Paint()..color = Colors.white);
+    canvas.drawCircle(center, 3.5, Paint()..color = color);
   }
 
   double _niceCeiling(double value) {
-    final double exponent = math.pow(10, (math.log(value) / math.ln10).floor()).toDouble();
+    final double exponent =
+        math.pow(10, (math.log(value) / math.ln10).floor()).toDouble();
     final double fraction = value / exponent;
     double niceFraction;
     if (fraction <= 1) {
@@ -684,7 +651,7 @@ class _LegendDot extends StatelessWidget {
           height: 9,
           decoration: BoxDecoration(
             color: color,
-            borderRadius: BorderRadius.circular(3),
+            borderRadius: BorderRadius.circular(2),
           ),
         ),
         const SizedBox(width: 6),
@@ -710,10 +677,10 @@ class _ModeToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(3),
+      padding: const EdgeInsets.all(2.5),
       decoration: BoxDecoration(
         color: AppColors.background,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(AppTheme.radiusSm),
         border: Border.all(color: AppColors.cardBorder),
       ),
       child: Row(
@@ -721,15 +688,15 @@ class _ModeToggle extends StatelessWidget {
         children: [
           _toggleItem(
             icon: Icons.bar_chart_rounded,
-            tooltip: 'Grouped Bar Chart',
+            tooltip: 'Bar Chart',
             active: mode == _ChartDisplayMode.bars,
             onTap: () => onChanged(_ChartDisplayMode.bars),
           ),
           _toggleItem(
             icon: Icons.show_chart_rounded,
-            tooltip: 'Trend Area Chart',
-            active: mode == _ChartDisplayMode.area,
-            onTap: () => onChanged(_ChartDisplayMode.area),
+            tooltip: 'Line Chart',
+            active: mode == _ChartDisplayMode.line,
+            onTap: () => onChanged(_ChartDisplayMode.line),
           ),
         ],
       ),
@@ -746,19 +713,14 @@ class _ModeToggle extends StatelessWidget {
       message: tooltip,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(4),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           decoration: BoxDecoration(
             color: active ? AppColors.surface : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
-            boxShadow: active
-                ? [
-                    BoxShadow(
-                      color: AppColors.secondary.withValues(alpha: 0.06),
-                      blurRadius: 4,
-                    ),
-                  ]
+            borderRadius: BorderRadius.circular(4),
+            border: active
+                ? Border.all(color: AppColors.cardBorder, width: 0.8)
                 : null,
           ),
           child: Icon(
@@ -794,7 +756,7 @@ class _MiniSummaryItem extends StatelessWidget {
           style: const TextStyle(
             fontSize: 10.5,
             fontWeight: FontWeight.w600,
-            color: AppColors.textMuted,
+            color: AppColors.textSecondary,
           ),
         ),
         const SizedBox(height: 2),
@@ -859,4 +821,3 @@ class _TooltipRow extends StatelessWidget {
     );
   }
 }
-

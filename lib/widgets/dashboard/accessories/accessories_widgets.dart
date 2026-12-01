@@ -4,163 +4,297 @@ import '../../../models/dashboard_models.dart';
 import '../../../utils/constants.dart';
 import '../common/erp_empty_state.dart';
 
-/// Mobile & Laptop Accessories: Brand Performance computed from real `Product.brand`
-/// and non-returned sales in the selected period.
+/// Mobile & Laptop Accessories: Brand Performance computed from actual
+/// `Product.brand` records and non-returned sales in the selected period.
 class AccessoriesBrandPerformanceCard extends StatelessWidget {
   final List<BrandPerformanceStat> brands;
   final String rangeDescription;
-  final VoidCallback onViewProducts;
+  final VoidCallback onViewBrands;
+  final VoidCallback? onAssignBrands;
+  final bool expandBody;
 
   const AccessoriesBrandPerformanceCard({
     super.key,
     required this.brands,
     required this.rangeDescription,
-    required this.onViewProducts,
+    required this.onViewBrands,
+    this.onAssignBrands,
+    this.expandBody = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final visible = brands.take(6).toList();
-    final double topRev = visible.isEmpty ? 1.0 : visible.first.revenue;
-    final double safeMax = topRev > 0 ? topRev : 1.0;
+    final visible = brands.take(5).toList();
+    final bool hasSales = visible.any((b) => b.revenue > 0);
+    final double maxMetric = visible.isEmpty
+        ? 1.0
+        : visible.fold<double>(0.0, (maxVal, b) {
+            final metric = hasSales ? b.revenue : b.stockValue;
+            return metric > maxVal ? metric : maxVal;
+          });
+    final double safeMax = maxMetric > 0 ? maxMetric : 1.0;
+
+    final Widget bodyContent = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 152),
+      child: visible.isEmpty
+          ? _buildEmptyState()
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (int idx = 0; idx < visible.length; idx++) ...[
+                  _buildBrandRow(visible[idx], idx, hasSales, safeMax),
+                  if (idx < visible.length - 1) const SizedBox(height: 11),
+                ],
+              ],
+            ),
+    );
 
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: AppTheme.cardDecoration(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: expandBody ? MainAxisSize.max : MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Brand Performance',
-                      style: AppTheme.cardTitleStyle,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Sales & stock by accessory brand • $rangeDescription',
-                      style: AppTheme.cardSubtitleStyle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
+          // Header (fixed 40px height to align cleanly with Top-Selling Products)
+          SizedBox(
+            height: 40,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                const Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Brand Performance',
+                        style: AppTheme.cardTitleStyle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      SizedBox(height: 2),
+                      Text(
+                        'Sales, inventory and revenue by brand.',
+                        style: AppTheme.cardSubtitleStyle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              TextButton(
-                onPressed: onViewProducts,
-                child: const Text('Catalog'),
-              ),
-            ],
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: onViewBrands,
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    minimumSize: const Size(0, 30),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('View Brands'),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           const Divider(height: 1, color: AppColors.cardBorder),
           const SizedBox(height: 12),
-          if (visible.isEmpty)
-            ErpEmptyState(
-              icon: Icons.branding_watermark_outlined,
-              title: 'No brand data recorded yet',
-              description:
-                  'Assign an accessory brand (e.g. Anker, Baseus, UGREEN, Audionic, Logitech) on products to track brand performance.',
-              actionLabel: 'Open Product Catalog',
-              onAction: onViewProducts,
-            )
-          else
-            ListView.separated(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: visible.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 11),
-              itemBuilder: (context, idx) {
-                final b = visible[idx];
-                final double ratio =
-                    b.revenue > 0 ? (b.revenue / safeMax).clamp(0.06, 1.0) : 0.04;
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  b.brand,
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.textPrimary,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                '${b.productCount} SKUs • ${b.totalStockUnits} pcs',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Text(
-                          '${b.unitsSold} sold',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: AppColors.textSecondary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          DashboardFormatters.currency(b.revenue),
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimary,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 5),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(3),
-                      child: LinearProgressIndicator(
-                        value: ratio,
-                        minHeight: 4.5,
-                        backgroundColor: AppColors.surfaceSubtle,
-                        valueColor: AlwaysStoppedAnimation<Color>(
-                          idx == 0 ? AppColors.primary : AppColors.navyMuted,
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              },
+          if (expandBody) Expanded(child: bodyContent) else bodyContent,
+          const SizedBox(height: 12),
+          const Divider(height: 1, color: AppColors.cardBorder),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 30,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: visible.isEmpty
+                    ? (onAssignBrands ?? onViewBrands)
+                    : onViewBrands,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  minimumSize: const Size(0, 30),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: const Icon(Icons.sell_outlined, size: 15),
+                label: Text(visible.isEmpty ? 'Assign Brands' : 'Manage Brands'),
+              ),
             ),
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildBrandRow(
+    BrandPerformanceStat b,
+    int idx,
+    bool hasSales,
+    double safeMax,
+  ) {
+    final double metric = hasSales ? b.revenue : b.stockValue;
+    final double ratio = metric > 0 ? (metric / safeMax).clamp(0.05, 1.0) : 0.04;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    b.brand,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    '${b.productCount} product${b.productCount == 1 ? '' : 's'} • ${b.unitsSold} sold',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AppColors.textSecondary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  DashboardFormatters.currency(b.revenue),
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  'Stock: ${DashboardFormatters.currency(b.stockValue)}',
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.textSecondary,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 5),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(3),
+          child: LinearProgressIndicator(
+            value: ratio,
+            minHeight: 4.5,
+            backgroundColor: AppColors.surfaceSubtle,
+            valueColor: AlwaysStoppedAnimation<Color>(
+              idx == 0 ? AppColors.primary : AppColors.navyMuted,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEmptyState() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+      decoration: AppTheme.subtlePanelDecoration(),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.branding_watermark_outlined,
+              size: 22,
+              color: AppColors.textMuted,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'No brands assigned yet',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 3),
+            const Text(
+              'Assign brands to products to track sales, stock value, and revenue by brand.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: onAssignBrands ?? onViewBrands,
+              icon: const Icon(Icons.edit_outlined, size: 14),
+              label: const Text('Assign Brands to Products'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.primaryDark,
+                side: const BorderSide(color: AppColors.accentSoft),
+                backgroundColor: AppColors.primaryLight,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                minimumSize: const Size(0, 30),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                ),
+                textStyle: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-/// Mobile & Laptop Accessories: Category-wise Stock table showing real SKU counts,
-/// units on hand, low-stock counts, and purchase-cost valuation grouped by category.
+/// Mobile & Laptop Accessories: Full-width Category-wise Stock table showing
+/// category, group, product count, stock units, low/out count, purchase-cost
+/// valuation, and actionable Uncategorized handling.
 class AccessoriesCategoryStockCard extends StatefulWidget {
   final List<CategoryStockStat> categories;
   final VoidCallback onOpenCatalog;
+  final ValueChanged<String>? onCategoryTap;
+  final VoidCallback? onAssignCategory;
 
   const AccessoriesCategoryStockCard({
     super.key,
     required this.categories,
     required this.onOpenCatalog,
+    this.onCategoryTap,
+    this.onAssignCategory,
   });
 
   @override
@@ -170,9 +304,9 @@ class AccessoriesCategoryStockCard extends StatefulWidget {
 
 class _AccessoriesCategoryStockCardState
     extends State<AccessoriesCategoryStockCard> {
-  String _groupFilter = 'all'; // 'all', 'mobile', 'laptop'
+  String _groupFilter = 'all';
 
-  List<CategoryStockStat> get _filtered {
+  List<CategoryStockStat> get _filteredRows {
     if (_groupFilter == 'all') return widget.categories;
     return widget.categories
         .where((c) => c.groupType == _groupFilter)
@@ -181,7 +315,7 @@ class _AccessoriesCategoryStockCardState
 
   @override
   Widget build(BuildContext context) {
-    final rows = _filtered;
+    final rows = _filteredRows;
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -189,55 +323,80 @@ class _AccessoriesCategoryStockCardState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 8,
-            children: [
-              const Column(
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const titleBlock = Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('Category-wise Stock', style: AppTheme.cardTitleStyle),
                   SizedBox(height: 2),
                   Text(
-                    'Current stock units and purchase-cost value by accessory category',
+                    'Current stock units and purchase-cost value by category.',
                     style: AppTheme.cardSubtitleStyle,
                   ),
                 ],
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
+              );
+
+              final controls = Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   _groupChip('All', 'all'),
-                  const SizedBox(width: 6),
                   _groupChip('Mobile', 'mobile'),
-                  const SizedBox(width: 6),
                   _groupChip('Laptop', 'laptop'),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 4),
                   TextButton(
                     onPressed: widget.onOpenCatalog,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      minimumSize: const Size(0, 32),
+                    ),
                     child: const Text('Catalog'),
                   ),
                 ],
-              ),
-            ],
+              );
+
+              if (constraints.maxWidth >= 680) {
+                return Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    const Expanded(child: titleBlock),
+                    const SizedBox(width: 12),
+                    controls,
+                  ],
+                );
+              }
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  titleBlock,
+                  const SizedBox(height: 10),
+                  controls,
+                ],
+              );
+            },
           ),
           const SizedBox(height: 12),
           if (rows.isEmpty)
             ErpEmptyState(
               icon: Icons.category_outlined,
-              title: 'No categorized accessory stock yet',
-              description:
-                  'Add Mobile or Laptop accessories with categories (e.g. Chargers & Adapters, USB Cables, Laptop Bags, Keyboards & Mice) to monitor category-wise stock value.',
-              actionLabel: 'Open Product Catalog',
-              onAction: widget.onOpenCatalog,
+              title: _emptyTitle(),
+              description: _emptyDescription(),
+              actionLabel:
+                  _groupFilter == 'all' ? 'Open Product Catalog' : null,
+              onAction: _groupFilter == 'all' ? widget.onOpenCatalog : null,
             )
           else
             LayoutBuilder(
               builder: (context, constraints) {
                 final double tableWidth =
-                    constraints.maxWidth > 680 ? constraints.maxWidth : 680;
+                    constraints.maxWidth > 740 ? constraints.maxWidth : 740;
                 return SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: SizedBox(
@@ -247,27 +406,27 @@ class _AccessoriesCategoryStockCardState
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 12,
-                            vertical: 8.5,
+                            vertical: 9,
                           ),
                           decoration: AppTheme.subtlePanelDecoration(),
                           child: const Row(
                             children: [
                               Expanded(
-                                flex: 32,
+                                flex: 24,
                                 child: Text(
                                   'CATEGORY',
                                   style: AppTheme.tableHeaderStyle,
                                 ),
                               ),
                               Expanded(
-                                flex: 16,
+                                flex: 20,
                                 child: Text(
                                   'GROUP',
                                   style: AppTheme.tableHeaderStyle,
                                 ),
                               ),
                               Expanded(
-                                flex: 14,
+                                flex: 10,
                                 child: Text(
                                   'PRODUCTS',
                                   textAlign: TextAlign.right,
@@ -275,7 +434,7 @@ class _AccessoriesCategoryStockCardState
                                 ),
                               ),
                               Expanded(
-                                flex: 14,
+                                flex: 12,
                                 child: Text(
                                   'STOCK UNITS',
                                   textAlign: TextAlign.right,
@@ -283,7 +442,7 @@ class _AccessoriesCategoryStockCardState
                                 ),
                               ),
                               Expanded(
-                                flex: 12,
+                                flex: 11,
                                 child: Text(
                                   'LOW / OUT',
                                   textAlign: TextAlign.right,
@@ -291,9 +450,17 @@ class _AccessoriesCategoryStockCardState
                                 ),
                               ),
                               Expanded(
-                                flex: 20,
+                                flex: 15,
                                 child: Text(
-                                  'COST VALUE',
+                                  'PURCHASE COST',
+                                  textAlign: TextAlign.right,
+                                  style: AppTheme.tableHeaderStyle,
+                                ),
+                              ),
+                              SizedBox(
+                                width: 128,
+                                child: Text(
+                                  'ACTION',
                                   textAlign: TextAlign.right,
                                   style: AppTheme.tableHeaderStyle,
                                 ),
@@ -302,137 +469,30 @@ class _AccessoriesCategoryStockCardState
                           ),
                         ),
                         const SizedBox(height: 4),
-                        ListView.separated(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          itemCount: rows.take(10).length,
-                          separatorBuilder: (_, __) => const Divider(
-                            height: 1,
-                            color: AppColors.cardBorder,
+                        for (int idx = 0;
+                            idx < rows.take(10).length;
+                            idx++) ...[
+                          _CategoryRow(
+                            stat: rows[idx],
+                            onTap: () {
+                              if (rows[idx].isUncategorized) {
+                                (widget.onAssignCategory ??
+                                    widget.onOpenCatalog)();
+                              } else if (widget.onCategoryTap != null) {
+                                widget.onCategoryTap!(rows[idx].categoryName);
+                              } else {
+                                widget.onOpenCatalog();
+                              }
+                            },
+                            onAssignCategory:
+                                widget.onAssignCategory ?? widget.onOpenCatalog,
                           ),
-                          itemBuilder: (context, idx) {
-                            final c = rows[idx];
-                            final bool isLaptop = c.groupType == 'laptop';
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 9,
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    flex: 32,
-                                    child: Text(
-                                      c.categoryName,
-                                      style: const TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: AppColors.textPrimary,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  Expanded(
-                                    flex: 16,
-                                    child: Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 7,
-                                          vertical: 2,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: isLaptop
-                                              ? AppColors.surfaceSubtle
-                                              : AppColors.primaryLight,
-                                          borderRadius:
-                                              BorderRadius.circular(4),
-                                          border: Border.all(
-                                            color: isLaptop
-                                                ? AppColors.cardBorder
-                                                : AppColors.accentSoft,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          c.groupLabel,
-                                          style: TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: isLaptop
-                                                ? AppColors.secondary
-                                                : AppColors.primaryDark,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    flex: 14,
-                                    child: Text(
-                                      '${c.productCount}',
-                                      textAlign: TextAlign.right,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: AppColors.textSecondary,
-                                        fontFeatures: [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    flex: 14,
-                                    child: Text(
-                                      '${c.totalUnits}',
-                                      textAlign: TextAlign.right,
-                                      style: const TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.textPrimary,
-                                        fontFeatures: [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    flex: 12,
-                                    child: Text(
-                                      '${c.lowStockCount}',
-                                      textAlign: TextAlign.right,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: c.lowStockCount > 0
-                                            ? AppColors.danger
-                                            : AppColors.textMuted,
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    flex: 20,
-                                    child: Text(
-                                      DashboardFormatters.currency(c.costValue),
-                                      textAlign: TextAlign.right,
-                                      style: const TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.textPrimary,
-                                        fontFeatures: [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
+                          if (idx < rows.take(10).length - 1)
+                            const Divider(
+                              height: 1,
+                              color: AppColors.cardBorder,
+                            ),
+                        ],
                       ],
                     ),
                   ),
@@ -444,16 +504,36 @@ class _AccessoriesCategoryStockCardState
     );
   }
 
+  String _emptyTitle() {
+    if (_groupFilter == 'mobile') {
+      return 'No Mobile Accessories stock recorded';
+    }
+    if (_groupFilter == 'laptop') {
+      return 'No Laptop Accessories stock recorded';
+    }
+    return 'No category stock data available';
+  }
+
+  String _emptyDescription() {
+    if (_groupFilter == 'mobile') {
+      return 'Products assigned to Mobile Accessories categories will appear here.';
+    }
+    if (_groupFilter == 'laptop') {
+      return 'Products assigned to Laptop Accessories categories will appear here.';
+    }
+    return 'Add products to view stock units and purchase-cost value by category.';
+  }
+
   Widget _groupChip(String label, String value) {
     final active = _groupFilter == value;
     return InkWell(
       onTap: () => setState(() => _groupFilter = value),
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(AppTheme.radiusSm),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
           color: active ? AppColors.secondary : AppColors.background,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(AppTheme.radiusSm),
           border: Border.all(
             color: active ? AppColors.secondary : AppColors.cardBorder,
           ),
@@ -464,6 +544,241 @@ class _AccessoriesCategoryStockCardState
             fontSize: 11.5,
             fontWeight: active ? FontWeight.w700 : FontWeight.w500,
             color: active ? Colors.white : AppColors.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CategoryRow extends StatefulWidget {
+  final CategoryStockStat stat;
+  final VoidCallback onTap;
+  final VoidCallback onAssignCategory;
+
+  const _CategoryRow({
+    required this.stat,
+    required this.onTap,
+    required this.onAssignCategory,
+  });
+
+  @override
+  State<_CategoryRow> createState() => _CategoryRowState();
+}
+
+class _CategoryRowState extends State<_CategoryRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.stat;
+    final bool isUncategorized = c.isUncategorized;
+    final bool isMobile = c.groupType == 'mobile';
+    final bool isLaptop = c.groupType == 'laptop';
+
+    final Color badgeBg = isUncategorized
+        ? AppColors.warningLight
+        : isMobile
+            ? AppColors.primaryLight
+            : AppColors.surfaceSubtle;
+    final Color badgeBorder = isUncategorized
+        ? AppColors.warning.withValues(alpha: 0.35)
+        : isMobile
+            ? AppColors.accentSoft
+            : AppColors.cardBorder;
+    final Color badgeFg = isUncategorized
+        ? AppColors.warning
+        : isMobile
+            ? AppColors.primaryDark
+            : isLaptop
+                ? AppColors.secondary
+                : AppColors.textSecondary;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: InkWell(
+        onTap: widget.onTap,
+        hoverColor: AppColors.surfaceHover,
+        child: Container(
+          color: _hovered ? AppColors.surfaceHover : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              // Category Name
+              Expanded(
+                flex: 24,
+                child: Row(
+                  children: [
+                    if (isUncategorized) ...[
+                      const Icon(
+                        Icons.warning_amber_rounded,
+                        size: 14,
+                        color: AppColors.warning,
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Expanded(
+                      child: Text(
+                        c.categoryName,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Group Badge
+              Expanded(
+                flex: 20,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: badgeBg,
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: badgeBorder),
+                    ),
+                    child: Text(
+                      c.groupLabel,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: badgeFg,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+
+              // Product Count
+              Expanded(
+                flex: 10,
+                child: Text(
+                  '${c.productCount}',
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AppColors.textSecondary,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+
+              // Stock Units
+              Expanded(
+                flex: 12,
+                child: Text(
+                  '${c.totalUnits}',
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+
+              // Low / Out of Stock
+              Expanded(
+                flex: 11,
+                child: Text(
+                  '${c.lowStockCount}',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: c.lowStockCount > 0
+                        ? AppColors.danger
+                        : AppColors.textMuted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+
+              // Purchase-Cost Value
+              Expanded(
+                flex: 15,
+                child: Text(
+                  DashboardFormatters.currency(c.costValue),
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+
+              // Action
+              SizedBox(
+                width: 128,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: isUncategorized
+                      ? OutlinedButton(
+                          onPressed: widget.onAssignCategory,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.primaryDark,
+                            side: const BorderSide(color: AppColors.accentSoft),
+                            backgroundColor: AppColors.primaryLight,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            minimumSize: const Size(0, 28),
+                            shape: RoundedRectangleBorder(
+                              borderRadius:
+                                  BorderRadius.circular(AppTheme.radiusSm),
+                            ),
+                            textStyle: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          child: const Text('Assign Category'),
+                        )
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'View',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: _hovered
+                                    ? AppColors.primaryDark
+                                    : AppColors.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 16,
+                              color: _hovered
+                                  ? AppColors.primaryDark
+                                  : AppColors.textMuted,
+                            ),
+                          ],
+                        ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

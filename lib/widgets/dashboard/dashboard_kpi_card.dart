@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import '../../core/theme/app_theme.dart';
 import '../../utils/constants.dart';
 
+/// Compact, readable ERP KPI card designed to sit cleanly in a 4-card desktop row.
 class DashboardKpiCard extends StatefulWidget {
   final String title;
   final String value;
@@ -43,92 +45,52 @@ class _DashboardKpiCardState extends State<DashboardKpiCard> {
       child: GestureDetector(
         onTap: widget.onTap,
         child: Container(
-          padding: const EdgeInsets.all(15),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: _isHovered
-                  ? widget.accentColor.withValues(alpha: 0.45)
-                  : AppColors.cardBorder,
-              width: 1,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.secondary.withValues(
-                  alpha: _isHovered ? 0.05 : 0.02,
-                ),
-                blurRadius: _isHovered ? 8 : 4,
-                offset: const Offset(0, 1),
-              ),
-            ],
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          decoration: AppTheme.cardDecoration(
+            hovered: _isHovered,
+            borderColor: _isHovered
+                ? widget.accentColor.withValues(alpha: 0.45)
+                : null,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              // Top row: Title + Icon badge
+              // Top Row: Title + Compact Icon
               Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          widget.title,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.textSecondary,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (widget.badgeText != null) ...[
-                          const SizedBox(height: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.surfaceSubtle,
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              widget.badgeText!,
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.textSecondary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
+                    child: Text(
+                      widget.title,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textSecondary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   Container(
-                    width: 40,
-                    height: 40,
+                    width: 34,
+                    height: 34,
                     decoration: BoxDecoration(
                       color: widget.iconBgColor,
-                      borderRadius: BorderRadius.circular(11),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                     ),
                     child: Icon(
                       widget.icon,
-                      size: 20,
+                      size: 18,
                       color: widget.accentColor,
                     ),
                   ),
                 ],
               ),
 
-              const SizedBox(height: 14),
+              const SizedBox(height: 10),
 
-              // Main value + optional trend pill
+              // Main Value + optional trend %
               Row(
                 crossAxisAlignment: CrossAxisAlignment.baseline,
                 textBaseline: TextBaseline.alphabetic,
@@ -137,10 +99,10 @@ class _DashboardKpiCardState extends State<DashboardKpiCard> {
                     child: Text(
                       widget.value,
                       style: const TextStyle(
-                        fontSize: 23,
+                        fontSize: 22,
                         fontWeight: FontWeight.w800,
                         color: AppColors.textPrimary,
-                        letterSpacing: -0.5,
+                        letterSpacing: -0.4,
                         fontFeatures: [FontFeature.tabularFigures()],
                       ),
                       maxLines: 1,
@@ -148,21 +110,21 @@ class _DashboardKpiCardState extends State<DashboardKpiCard> {
                     ),
                   ),
                   if (widget.trendPercent != null) ...[
-                    const SizedBox(width: 8),
-                    _TrendPill(percent: widget.trendPercent!),
+                    const SizedBox(width: 6),
+                    _TrendText(percent: widget.trendPercent!),
                   ],
                 ],
               ),
 
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
 
-              // Subtitle row
+              // Supporting Context Line
               Text(
                 widget.subtitle,
                 style: const TextStyle(
                   fontSize: 11.5,
                   color: AppColors.textSecondary,
-                  fontWeight: FontWeight.w500,
+                  fontWeight: FontWeight.w400,
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -175,10 +137,10 @@ class _DashboardKpiCardState extends State<DashboardKpiCard> {
   }
 }
 
-class _TrendPill extends StatelessWidget {
+class _TrendText extends StatelessWidget {
   final double percent;
 
-  const _TrendPill({required this.percent});
+  const _TrendText({required this.percent});
 
   @override
   Widget build(BuildContext context) {
@@ -186,35 +148,21 @@ class _TrendPill extends StatelessWidget {
     final Color fg = isPositive ? AppColors.success : AppColors.danger;
     final Color bg = isPositive ? AppColors.successLight : AppColors.dangerLight;
     final String sign = isPositive ? '+' : '';
-    final String text = '$sign${percent.toStringAsFixed(1)}%';
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 2.5),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(4),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            isPositive
-                ? Icons.arrow_upward_rounded
-                : Icons.arrow_downward_rounded,
-            size: 11,
-            color: fg,
-          ),
-          const SizedBox(width: 2),
-          Text(
-            text,
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w700,
-              color: fg,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ],
+      child: Text(
+        '$sign${percent.toStringAsFixed(1)}%',
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          color: fg,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
       ),
     );
   }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/theme/app_theme.dart';
 import '../../models/product_model.dart';
 import '../../utils/constants.dart';
 
@@ -43,19 +44,8 @@ class _StockAlertsCardState extends State<StockAlertsCard> {
     final items = _visibleItems.take(6).toList();
 
     return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.cardBorder),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.secondary.withValues(alpha: 0.025),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
+      padding: const EdgeInsets.all(18),
+      decoration: AppTheme.cardDecoration(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -67,21 +57,15 @@ class _StockAlertsCardState extends State<StockAlertsCard> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Stock Alerts',
-                      style: TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary,
-                        letterSpacing: -0.2,
-                      ),
+                      'Low Stock Alerts',
+                      style: AppTheme.cardTitleStyle,
                     ),
                     SizedBox(height: 2),
                     Text(
-                      'Current low & out-of-stock items',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppColors.textSecondary,
-                      ),
+                      'Products at or below minimum stock levels.',
+                      style: AppTheme.cardSubtitleStyle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
@@ -137,7 +121,7 @@ class _StockAlertsCardState extends State<StockAlertsCard> {
             ],
           ),
 
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           const Divider(height: 1, color: AppColors.cardBorder),
           const SizedBox(height: 8),
 
@@ -154,8 +138,9 @@ class _StockAlertsCardState extends State<StockAlertsCard> {
             ),
 
           if (_visibleItems.length > 6) ...[
-            const SizedBox(height: 10),
-            Center(
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
               child: TextButton.icon(
                 onPressed: widget.onViewAll,
                 icon: const Icon(Icons.open_in_new_rounded, size: 14),
@@ -171,6 +156,17 @@ class _StockAlertsCardState extends State<StockAlertsCard> {
     );
   }
 
+  String _metadataLine(Product product) {
+    final parts = <String>[];
+    if (product.brand != null && product.brand!.trim().isNotEmpty) {
+      parts.add(product.brand!.trim());
+    }
+    if (product.category != null && product.category!.trim().isNotEmpty) {
+      parts.add(product.category!.trim());
+    }
+    return parts.isEmpty ? 'General Accessory' : parts.join(' • ');
+  }
+
   Widget _buildAlertRow(Product product) {
     final bool isOut = product.currentQuantity <= 0;
     final Color statusColor = isOut ? AppColors.danger : AppColors.warning;
@@ -183,23 +179,24 @@ class _StockAlertsCardState extends State<StockAlertsCard> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Container(
-            width: 34,
-            height: 34,
+            width: 32,
+            height: 32,
             decoration: BoxDecoration(
               color: statusBg,
-              borderRadius: BorderRadius.circular(9),
+              borderRadius: BorderRadius.circular(7),
             ),
             child: Icon(
               isOut
                   ? Icons.error_outline_rounded
                   : Icons.warning_amber_rounded,
-              size: 18,
+              size: 17,
               color: statusColor,
             ),
           ),
-          const SizedBox(width: 11),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -226,10 +223,10 @@ class _StockAlertsCardState extends State<StockAlertsCard> {
                       ),
                       decoration: BoxDecoration(
                         color: statusBg,
-                        borderRadius: BorderRadius.circular(5),
+                        borderRadius: BorderRadius.circular(4),
                       ),
                       child: Text(
-                        isOut ? 'Out' : 'Low',
+                        isOut ? 'Out of Stock' : 'Low Stock',
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
@@ -239,15 +236,25 @@ class _StockAlertsCardState extends State<StockAlertsCard> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 2),
+                Text(
+                  _metadataLine(product),
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.textSecondary,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
                 const SizedBox(height: 5),
                 Row(
                   children: [
                     Expanded(
                       child: ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: BorderRadius.circular(3),
                         child: LinearProgressIndicator(
                           value: isOut ? 0.0 : ratio.clamp(0.08, 1.0),
-                          minHeight: 5,
+                          minHeight: 4.5,
                           backgroundColor: AppColors.surfaceSubtle,
                           valueColor:
                               AlwaysStoppedAnimation<Color>(statusColor),
@@ -256,7 +263,7 @@ class _StockAlertsCardState extends State<StockAlertsCard> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      '${product.currentQuantity} / ${product.minStockLevel} ${product.unit}',
+                      'Qty: ${product.currentQuantity} / Min: ${product.minStockLevel} ${product.unit}',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
@@ -278,6 +285,9 @@ class _StockAlertsCardState extends State<StockAlertsCard> {
               backgroundColor: AppColors.primaryLight,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               minimumSize: const Size(0, 30),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+              ),
               textStyle: const TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w700,
@@ -291,51 +301,45 @@ class _StockAlertsCardState extends State<StockAlertsCard> {
   }
 
   Widget _buildEmptyState() {
-    String message = 'All inventory stock levels are healthy.';
+    String message = 'All products are sufficiently stocked.';
     if (_filter == _StockAlertFilter.outOfStock) {
-      message = 'No out-of-stock products right now.';
+      message = 'No out-of-stock products.';
     } else if (_filter == _StockAlertFilter.lowStock) {
-      message = 'No low-stock products right now.';
+      message = 'No low-stock products.';
     }
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 12),
-      child: Center(
-        child: Column(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(11),
-              decoration: const BoxDecoration(
-                color: AppColors.successLight,
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.check_circle_outline_rounded,
-                color: AppColors.success,
-                size: 28,
-              ),
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+      decoration: AppTheme.subtlePanelDecoration(),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.check_circle_outline_rounded,
+            color: AppColors.success,
+            size: 24,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textPrimary,
             ),
-            const SizedBox(height: 10),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textPrimary,
-              ),
+          ),
+          const SizedBox(height: 3),
+          const Text(
+            'Items falling at or below minimum stock levels will appear here.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 11.5,
+              color: AppColors.textSecondary,
             ),
-            const SizedBox(height: 3),
-            const Text(
-              'Items falling below minimum stock thresholds appear here.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 11.5,
-                color: AppColors.textSecondary,
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -364,14 +368,14 @@ class _AlertTabPill extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: active ? activeBg : AppColors.background,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(AppTheme.radiusSm),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(AppTheme.radiusSm),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5.5),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(AppTheme.radiusSm),
             border: Border.all(
               color: active ? activeBg : AppColors.cardBorder,
             ),
@@ -405,7 +409,7 @@ class _AlertTabPill extends StatelessWidget {
                   color: active
                       ? Colors.white.withValues(alpha: 0.22)
                       : AppColors.surfaceSubtle,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(4),
                 ),
                 child: Text(
                   '$count',
@@ -413,6 +417,7 @@ class _AlertTabPill extends StatelessWidget {
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
                     color: active ? activeFg : AppColors.textPrimary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
@@ -423,4 +428,3 @@ class _AlertTabPill extends StatelessWidget {
     );
   }
 }
-
