@@ -21,19 +21,15 @@ import 'app_sidebar.dart';
 /// [ResponsiveScaffold], headers, and kept-alive screens stay synchronized.
 class AppShellScope extends InheritedWidget {
   final String currentRoute;
-  final bool isSidebarCollapsed;
   final ValueChanged<String> selectRoute;
   final VoidCallback openDrawer;
-  final VoidCallback toggleSidebar;
   final ValueListenable<int> Function(String route) refreshListenableFor;
 
   const AppShellScope({
     super.key,
     required this.currentRoute,
-    required this.isSidebarCollapsed,
     required this.selectRoute,
     required this.openDrawer,
-    required this.toggleSidebar,
     required this.refreshListenableFor,
     required super.child,
   });
@@ -52,8 +48,7 @@ class AppShellScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(AppShellScope oldWidget) {
-    return currentRoute != oldWidget.currentRoute ||
-        isSidebarCollapsed != oldWidget.isSidebarCollapsed;
+    return currentRoute != oldWidget.currentRoute;
   }
 }
 
@@ -135,7 +130,6 @@ class _AppShellState extends State<AppShell>
 
   late String _selectedTabRoute;
   String? _pushedRouteName;
-  bool? _userCollapsedOverride;
   bool _hasMountedTabHost = false;
 
   final Set<String> _visitedTabs = <String>{};
@@ -221,12 +215,6 @@ class _AppShellState extends State<AppShell>
     if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
       _scaffoldKey.currentState?.closeDrawer();
     }
-  }
-
-  void _toggleSidebarCollapsed(bool currentEffectiveCollapsed) {
-    setState(() {
-      _userCollapsedOverride = !currentEffectiveCollapsed;
-    });
   }
 
   void _selectRoute(String rawRoute) {
@@ -418,15 +406,6 @@ class _AppShellState extends State<AppShell>
     final screenWidth = MediaQuery.of(context).size.width;
     final bool isWide = screenWidth >= 900;
     final bool hideSidebar = _pushedRouteName == '/setup_profile';
-
-    // Responsive sidebar collapse behavior:
-    // - >= 1120px: expanded by default
-    // - 900..1119px: compact icon rail by default (more workspace room)
-    // - User toggle overrides until reset
-    final bool autoCollapsed = screenWidth < 1120;
-    final bool isCollapsed = isWide
-        ? (_userCollapsedOverride ?? autoCollapsed)
-        : false;
     final double drawerWidth = (screenWidth * 0.80).clamp(228.0, 272.0);
 
     final contentNavigator = Navigator(
@@ -438,10 +417,8 @@ class _AppShellState extends State<AppShell>
 
     return AppShellScope(
       currentRoute: _effectiveRoute,
-      isSidebarCollapsed: isCollapsed,
       selectRoute: _selectRoute,
       openDrawer: _openDrawer,
-      toggleSidebar: () => _toggleSidebarCollapsed(isCollapsed),
       refreshListenableFor: _refreshListenableFor,
       child: PopScope(
         canPop: false,
@@ -470,7 +447,6 @@ class _AppShellState extends State<AppShell>
                   child: AppSidebar(
                     currentRoute: _effectiveRoute,
                     isPermanent: false,
-                    isCollapsed: false,
                   ),
                 )
               : null,
@@ -481,9 +457,6 @@ class _AppShellState extends State<AppShell>
                       child: AppSidebar(
                         currentRoute: _effectiveRoute,
                         isPermanent: true,
-                        isCollapsed: isCollapsed,
-                        onToggleCollapse: () =>
-                            _toggleSidebarCollapsed(isCollapsed),
                       ),
                     ),
                     Expanded(child: contentNavigator),

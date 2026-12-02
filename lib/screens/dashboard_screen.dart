@@ -17,6 +17,7 @@ import '../services/invoice_service.dart';
 import '../services/shop_profile_service.dart';
 import '../utils/constants.dart';
 import '../widgets/app_shell.dart';
+import '../widgets/dashboard/common/custom_date_range_dialog.dart';
 import '../widgets/dashboard/dashboard_chatbot.dart';
 import '../widgets/dashboard/dashboard_header.dart';
 import '../widgets/product_form_dialog.dart';
@@ -169,25 +170,11 @@ class _DashboardScreenState extends State<DashboardScreen>
         _customRange ??
         DateTimeRange(start: now.subtract(const Duration(days: 29)), end: now);
 
-    final picked = await showDateRangePicker(
-      context: context,
+    final picked = await CustomDateRangeDialog.show(
+      context,
       firstDate: DateTime(2020),
       lastDate: DateTime(now.year + 1, 12, 31),
-      initialDateRange: initial,
-      helpText: 'Select Dashboard Date Range',
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(
-              primary: AppColors.primary,
-              onPrimary: Colors.white,
-              surface: AppColors.surface,
-              onSurface: AppColors.textPrimary,
-            ),
-          ),
-          child: child!,
-        );
-      },
+      initialRange: initial,
     );
 
     if (picked != null && mounted) {

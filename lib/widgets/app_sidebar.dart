@@ -7,15 +7,11 @@ import 'shop_settings_dialog.dart';
 class AppSidebar extends StatefulWidget {
   final String currentRoute;
   final bool isPermanent;
-  final bool isCollapsed;
-  final VoidCallback? onToggleCollapse;
 
   const AppSidebar({
     super.key,
     required this.currentRoute,
     this.isPermanent = false,
-    this.isCollapsed = false,
-    this.onToggleCollapse,
   });
 
   @override
@@ -72,9 +68,6 @@ class _AppSidebarState extends State<AppSidebar> {
     if (!widget.isPermanent) {
       return (screenWidth * 0.80).clamp(228.0, 272.0);
     }
-    if (widget.isCollapsed) {
-      return 74.0;
-    }
     if (screenWidth >= 1440) return 256.0;
     if (screenWidth >= 1200) return 244.0;
     if (screenWidth >= 1040) return 228.0;
@@ -91,7 +84,7 @@ class _AppSidebarState extends State<AppSidebar> {
       animation: profile,
       builder: (context, _) {
         return AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
+          duration: const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
           width: widget.isPermanent ? targetWidth : double.infinity,
           height: double.infinity,
@@ -112,23 +105,17 @@ class _AppSidebarState extends State<AppSidebar> {
               builder: (context, constraints) {
                 final double maxW = constraints.maxWidth;
                 final double maxH = constraints.maxHeight;
-                final bool isRail = widget.isPermanent && maxW < 150;
-                final bool isTightWidth = !isRail && maxW < 224;
+                final bool isTightWidth = maxW < 224;
                 final bool isShortHeight = maxH < 640;
                 final bool isVeryShortHeight = maxH < 520;
 
                 final double sectionGap = isVeryShortHeight
                     ? 8
                     : (isShortHeight ? 10 : 14);
-                final EdgeInsets listPadding = isRail
-                    ? EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: isShortHeight ? 8 : 12,
-                      )
-                    : EdgeInsets.symmetric(
-                        horizontal: isTightWidth ? 8 : 12,
-                        vertical: isShortHeight ? 10 : 14,
-                      );
+                final EdgeInsets listPadding = EdgeInsets.symmetric(
+                  horizontal: isTightWidth ? 8 : 12,
+                  vertical: isShortHeight ? 10 : 14,
+                );
 
                 return Column(
                   children: [
@@ -136,7 +123,6 @@ class _AppSidebarState extends State<AppSidebar> {
                     _buildStoreHeader(
                       context,
                       profile,
-                      isRail: isRail,
                       isTightWidth: isTightWidth,
                       isShortHeight: isShortHeight,
                     ),
@@ -150,30 +136,24 @@ class _AppSidebarState extends State<AppSidebar> {
                         physics: const ClampingScrollPhysics(),
                         padding: listPadding,
                         children: [
-                          _buildSectionHeader(
-                            'OVERVIEW',
-                            isRail: isRail,
-                            isFirst: true,
-                          ),
+                          _buildSectionHeader('OVERVIEW'),
                           _buildNavItem(
                             context: context,
                             icon: Icons.dashboard_outlined,
                             label: 'Dashboard',
                             route: '/',
-                            isRail: isRail,
                             isTightWidth: isTightWidth,
                             isShortHeight: isShortHeight,
                           ),
 
                           SizedBox(height: sectionGap),
-                          _buildSectionHeader('OPERATIONS', isRail: isRail),
+                          _buildSectionHeader('OPERATIONS'),
                           _buildNavItem(
                             context: context,
                             icon: Icons.point_of_sale_outlined,
                             label: 'POS',
                             route: '/add_sale',
                             matchRoutes: const ['/add_sale', '/pos'],
-                            isRail: isRail,
                             isTightWidth: isTightWidth,
                             isShortHeight: isShortHeight,
                           ),
@@ -182,7 +162,6 @@ class _AppSidebarState extends State<AppSidebar> {
                             icon: Icons.inventory_2_outlined,
                             label: 'Products',
                             route: '/products',
-                            isRail: isRail,
                             isTightWidth: isTightWidth,
                             isShortHeight: isShortHeight,
                           ),
@@ -191,7 +170,6 @@ class _AppSidebarState extends State<AppSidebar> {
                             icon: Icons.receipt_long_outlined,
                             label: 'Sales',
                             route: '/sales',
-                            isRail: isRail,
                             isTightWidth: isTightWidth,
                             isShortHeight: isShortHeight,
                           ),
@@ -200,7 +178,6 @@ class _AppSidebarState extends State<AppSidebar> {
                             icon: Icons.shopping_bag_outlined,
                             label: 'Purchases',
                             route: '/purchases',
-                            isRail: isRail,
                             isTightWidth: isTightWidth,
                             isShortHeight: isShortHeight,
                           ),
@@ -209,7 +186,6 @@ class _AppSidebarState extends State<AppSidebar> {
                             icon: Icons.people_outline_rounded,
                             label: 'Customer Balances',
                             route: '/customers',
-                            isRail: isRail,
                             isTightWidth: isTightWidth,
                             isShortHeight: isShortHeight,
                           ),
@@ -218,7 +194,6 @@ class _AppSidebarState extends State<AppSidebar> {
                             icon: Icons.account_balance_wallet_outlined,
                             label: 'Expenses',
                             route: '/investments',
-                            isRail: isRail,
                             isTightWidth: isTightWidth,
                             isShortHeight: isShortHeight,
                           ),
@@ -227,19 +202,17 @@ class _AppSidebarState extends State<AppSidebar> {
                             icon: Icons.bar_chart_rounded,
                             label: 'Reports',
                             route: '/reports',
-                            isRail: isRail,
                             isTightWidth: isTightWidth,
                             isShortHeight: isShortHeight,
                           ),
 
                           SizedBox(height: sectionGap),
-                          _buildSectionHeader('INVENTORY', isRail: isRail),
+                          _buildSectionHeader('INVENTORY'),
                           _buildNavItem(
                             context: context,
                             icon: Icons.warning_amber_rounded,
                             label: 'Low Stock',
                             route: '/low_stocks',
-                            isRail: isRail,
                             isTightWidth: isTightWidth,
                             isShortHeight: isShortHeight,
                           ),
@@ -248,7 +221,6 @@ class _AppSidebarState extends State<AppSidebar> {
                             icon: Icons.fact_check_outlined,
                             label: 'In-Stock',
                             route: '/in_stocks',
-                            isRail: isRail,
                             isTightWidth: isTightWidth,
                             isShortHeight: isShortHeight,
                           ),
@@ -260,7 +232,6 @@ class _AppSidebarState extends State<AppSidebar> {
 
                     // 3. Minimal Fixed Responsive Footer
                     _buildFooter(
-                      isRail: isRail,
                       isTightWidth: isTightWidth,
                       isShortHeight: isShortHeight,
                     ),
@@ -284,45 +255,11 @@ class _AppSidebarState extends State<AppSidebar> {
   Widget _buildStoreHeader(
     BuildContext context,
     ShopProfileService profile, {
-    required bool isRail,
     required bool isTightWidth,
     required bool isShortHeight,
   }) {
     final subtitle = profile.shopTagline.trim();
     final double logoSize = isShortHeight ? 32 : 36;
-
-    if (isRail) {
-      return Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: 8,
-          vertical: isShortHeight ? 8 : 10,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Tooltip(
-              message: subtitle.isNotEmpty
-                  ? '${profile.shopName}\n$subtitle'
-                  : profile.shopName,
-              child: profile.buildLogoWidget(size: logoSize, borderRadius: 9),
-            ),
-            const SizedBox(height: 4),
-            IconButton(
-              icon: const Icon(
-                Icons.edit_outlined,
-                color: AppColors.sidebarTextMuted,
-                size: 15,
-              ),
-              tooltip: 'Edit',
-              padding: const EdgeInsets.all(4),
-              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-              splashRadius: 15,
-              onPressed: () => _openStoreSettings(context),
-            ),
-          ],
-        ),
-      );
-    }
 
     return Container(
       constraints: BoxConstraints(minHeight: isShortHeight ? 54 : 64),
@@ -385,22 +322,7 @@ class _AppSidebarState extends State<AppSidebar> {
     );
   }
 
-  Widget _buildSectionHeader(
-    String title, {
-    required bool isRail,
-    bool isFirst = false,
-  }) {
-    if (isRail) {
-      if (isFirst) return const SizedBox.shrink();
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-        child: Container(
-          height: 1,
-          color: AppColors.sidebarDivider.withValues(alpha: 0.9),
-        ),
-      );
-    }
-
+  Widget _buildSectionHeader(String title) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
       child: Text(
@@ -423,7 +345,6 @@ class _AppSidebarState extends State<AppSidebar> {
     required String label,
     required String route,
     List<String>? matchRoutes,
-    required bool isRail,
     required bool isTightWidth,
     required bool isShortHeight,
   }) {
@@ -431,82 +352,9 @@ class _AppSidebarState extends State<AppSidebar> {
         ? matchRoutes.contains(widget.currentRoute)
         : widget.currentRoute == route;
 
-    final double iconBoxSize = isRail
-        ? 34
-        : (isShortHeight || isTightWidth ? 28 : 30);
-    final double iconSize = isRail ? 18 : (isShortHeight ? 16 : 17);
+    final double iconBoxSize = (isShortHeight || isTightWidth) ? 28 : 30;
+    final double iconSize = isShortHeight ? 16 : 17;
     final double itemVerticalPad = isShortHeight ? 5 : 7;
-
-    if (isRail) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Tooltip(
-          message: label,
-          waitDuration: const Duration(milliseconds: 180),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: () => _navigateTo(context, route),
-              borderRadius: BorderRadius.circular(9),
-              hoverColor: AppColors.sidebarHover,
-              splashColor: AppColors.primary.withValues(alpha: 0.16),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                curve: Curves.easeOutCubic,
-                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
-                decoration: BoxDecoration(
-                  color: isActive
-                      ? AppColors.primary.withValues(alpha: 0.22)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(9),
-                  border: Border.all(
-                    color: isActive
-                        ? AppColors.primary.withValues(alpha: 0.55)
-                        : Colors.transparent,
-                    width: 1,
-                  ),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 150),
-                      curve: Curves.easeOutCubic,
-                      width: isActive ? 3 : 0,
-                      height: isActive ? 18 : 0,
-                      margin: EdgeInsets.only(right: isActive ? 5 : 0),
-                      decoration: BoxDecoration(
-                        color: AppColors.accent,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 150),
-                      curve: Curves.easeOutCubic,
-                      width: iconBoxSize,
-                      height: iconBoxSize,
-                      decoration: BoxDecoration(
-                        color: isActive
-                            ? AppColors.primary
-                            : AppColors.sidebarHover,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Icon(
-                        icon,
-                        size: iconSize,
-                        color: isActive
-                            ? Colors.white
-                            : AppColors.accent.withValues(alpha: 0.85),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 1.5),
@@ -590,55 +438,13 @@ class _AppSidebarState extends State<AppSidebar> {
   }
 
   Widget _buildFooter({
-    required bool isRail,
     required bool isTightWidth,
     required bool isShortHeight,
   }) {
-    if (isRail) {
-      return Container(
-        width: double.infinity,
-        padding: EdgeInsets.symmetric(
-          horizontal: 8,
-          vertical: isShortHeight ? 6 : 8,
-        ),
-        color: AppColors.sidebarFooterBg,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (widget.onToggleCollapse != null)
-              IconButton(
-                icon: const Icon(
-                  Icons.keyboard_double_arrow_right_rounded,
-                  color: AppColors.sidebarTextMuted,
-                  size: 17,
-                ),
-                tooltip: 'Expand Sidebar',
-                padding: const EdgeInsets.all(4),
-                constraints: const BoxConstraints(minWidth: 30, minHeight: 28),
-                splashRadius: 16,
-                onPressed: widget.onToggleCollapse,
-              ),
-            const Tooltip(
-              message: '$_footerLabel • $_appVersion',
-              child: Text(
-                'LZ',
-                style: TextStyle(
-                  color: AppColors.sidebarTextMuted,
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.6,
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
     return Container(
       padding: EdgeInsets.symmetric(
         horizontal: isTightWidth ? 12 : 16,
-        vertical: isShortHeight ? 8 : 10,
+        vertical: isShortHeight ? 8 : 11,
       ),
       color: AppColors.sidebarFooterBg,
       child: Row(
@@ -655,7 +461,7 @@ class _AppSidebarState extends State<AppSidebar> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 8),
           Text(
             _appVersion,
             style: TextStyle(
@@ -665,21 +471,6 @@ class _AppSidebarState extends State<AppSidebar> {
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
-          if (widget.isPermanent && widget.onToggleCollapse != null) ...[
-            const SizedBox(width: 4),
-            IconButton(
-              icon: const Icon(
-                Icons.keyboard_double_arrow_left_rounded,
-                color: AppColors.sidebarTextMuted,
-                size: 16,
-              ),
-              tooltip: 'Collapse Sidebar',
-              padding: const EdgeInsets.all(2),
-              constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-              splashRadius: 14,
-              onPressed: widget.onToggleCollapse,
-            ),
-          ],
         ],
       ),
     );
