@@ -47,6 +47,64 @@ void main() async {
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
+  Route<dynamic> _buildRoute(RouteSettings settings) {
+    Widget page;
+    switch (settings.name) {
+      case '/':
+        page = DashboardScreen();
+        break;
+      case '/setup_profile':
+        page = const BusinessProfileScreen();
+        break;
+      case '/products':
+        page = ProductsScreen();
+        break;
+      case '/add_product':
+        page = AddProductScreen();
+        break;
+      case '/investments':
+        page = InvestmentsScreen();
+        break;
+      case '/add_investment':
+        page = AddInvestmentScreen();
+        break;
+      case '/reports':
+        page = ReportsScreen();
+        break;
+      case '/sales':
+        page = SalesScreen();
+        break;
+      case '/add_sale':
+        page = AddSaleScreen();
+        break;
+      case '/pos':
+        page = PosScreen();
+        break;
+      case '/purchases':
+        page = PurchasesScreen();
+        break;
+      case '/customers':
+        page = CustomersScreen();
+        break;
+      case '/low_stocks':
+        page = LowStocksScreen();
+        break;
+      case '/in_stocks':
+        page = InStocksScreen();
+        break;
+      default:
+        page = DashboardScreen();
+        break;
+    }
+
+    return PageRouteBuilder<dynamic>(
+      settings: settings,
+      pageBuilder: (context, animation, secondaryAnimation) => page,
+      transitionDuration: Duration.zero,
+      reverseTransitionDuration: Duration.zero,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final profile = ShopProfileService();
@@ -58,26 +116,11 @@ class MyApp extends StatelessWidget {
           title: '${profile.shopName} Inventory',
           theme: AppTheme.lightTheme,
           initialRoute: '/',
-          routes: {
-            '/': (context) => DashboardScreen(),
-            '/setup_profile': (context) => const BusinessProfileScreen(),
-            '/products': (context) => ProductsScreen(),
-            '/add_product': (context) => AddProductScreen(),
-            '/investments': (context) => InvestmentsScreen(),
-            '/add_investment': (context) => AddInvestmentScreen(),
-            '/reports': (context) => ReportsScreen(),
-            '/sales': (context) => SalesScreen(),
-            '/add_sale': (context) => AddSaleScreen(),
-            '/pos': (context) => PosScreen(),
-            '/purchases': (context) => PurchasesScreen(),
-            '/customers': (context) => CustomersScreen(),
-            '/low_stocks': (context) => LowStocksScreen(),
-            '/in_stocks': (context) => InStocksScreen(),
-          },
+          onGenerateRoute: _buildRoute,
           debugShowCheckedModeBanner: false,
-          onUnknownRoute: (settings) {
-            return MaterialPageRoute(builder: (context) => DashboardScreen());
-          },
+          onUnknownRoute: (settings) => _buildRoute(
+            const RouteSettings(name: '/'),
+          ),
         );
       },
     );

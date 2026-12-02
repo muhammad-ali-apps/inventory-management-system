@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
-import '../utils/constants.dart';
+import '../database/settings_repository.dart';
 import '../services/shop_profile_service.dart';
+import '../utils/constants.dart';
 import 'shop_settings_dialog.dart';
 
-class AppSidebar extends StatelessWidget {
+class AppSidebar extends StatefulWidget {
   final String currentRoute;
   final bool isPermanent;
 
@@ -13,45 +14,143 @@ class AppSidebar extends StatelessWidget {
     this.isPermanent = false,
   });
 
-  void _navigateTo(BuildContext context, String routeName) {
-    if (isPermanent) {
-      if (currentRoute == routeName) return;
-      Navigator.pushReplacementNamed(context, routeName);
-    } else {
-      Navigator.pop(context); // Close drawer first
-      if (currentRoute == routeName) return;
-      if (routeName == '/') {
-        Navigator.pushNamedAndRemoveUntil(context, '/', (route) => false);
-      } else {
-        Navigator.pushNamed(context, routeName);
-      }
+  @override
+  State<AppSidebar> createState() => _AppSidebarState();
+}
+
+class _AppSidebarState extends State<AppSidebar> {
+  static const String _keyBusinessType = 'business_type';
+  static const String _appVersion = 'v1.0';
+  static String? _cachedBusinessType;
+  static double _savedScrollOffset = 0.0;
+
+  final SettingsRepository _settingsRepo = SettingsRepository();
+  late final ScrollController _scrollController;
+  String? _configuredBusinessType = _cachedBusinessType;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController = ScrollController(
+      initialScrollOffset: _savedScrollOffset,
+    );
+    _scrollController.addListener(_onScrollChanged);
+    _loadBusinessType();
+    ShopProfileService().addListener(_onProfileChanged);
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_onScrollChanged);
+    _scrollController.dispose();
+    ShopProfileService().removeListener(_onProfileChanged);
+    super.dispose();
+  }
+
+  void _onScrollChanged() {
+    if (_scrollController.hasClients) {
+      _savedScrollOffset = _scrollController.offset;
     }
+  }
+
+  void _onProfileChanged() {
+    _loadBusinessType();
+  }
+
+  Future<void> _loadBusinessType() async {
+    try {
+      final value = await _settingsRepo.getSetting(_keyBusinessType);
+      if (!mounted) return;
+      final normalized = value?.trim();
+      final resolved = (normalized != null && normalized.isNotEmpty)
+          ? normalized
+          : null;
+      _cachedBusinessType = resolved;
+      if (resolved != _configuredBusinessType) {
+        setState(() => _configuredBusinessType = resolved);
+      }
+    } catch (_) {
+      // Keep fallback edition label if settings are unavailable
+    }
+  }
+
+  String _resolveEditionLabel(ShopProfileService profile) {
+    final raw =
+        (_configuredBusinessType != null && _configuredBusinessType!.isNotEmpty)
+        ? _configuredBusinessType!
+        : profile.shopTagline.trim();
+    final lower = raw.toLowerCase();
+
+    if (lower.isEmpty ||
+        lower == 'other' ||
+        lower == 'pos & inventory management system' ||
+        lower == 'inventory & pos management system' ||
+        lower == 'pos & inventory') {
+      return 'Business Edition';
+    }
+    if (lower.contains('accessor') ||
+        lower.contains('mobile') ||
+        lower.contains('laptop') ||
+        lower.contains('electronic')) {
+      return 'Accessories Edition';
+    }
+    if (lower.contains('cloth') ||
+        lower.contains('apparel') ||
+        lower.contains('garment') ||
+        lower.contains('fashion')) {
+      return 'Clothing Edition';
+    }
+    if (lower.contains('showroom') || lower.contains('dealership')) {
+      return 'Showroom Edition';
+    }
+    if (lower.contains('merchandise') ||
+        lower.contains('retail') ||
+        lower.contains('general store') ||
+        lower.contains('supermarket') ||
+        lower.contains('mart')) {
+      return 'Merchandise Edition';
+    }
+
+    // Derive concise edition name from any other configured business type
+    final primarySegment = raw.split('/').first.split('&').first.trim();
+    if (primarySegment.isNotEmpty && primarySegment.length <= 20) {
+      return primarySegment.toLowerCase().endsWith('edition')
+          ? primarySegment
+          : '$primarySegment Edition';
+    }
+    return 'Business Edition';
+  }
+
+  void _navigateTo(BuildContext context, String routeName) {
+    final navigator = Navigator.of(context);
+    final activeRoute =
+        ModalRoute.of(context)?.settings.name ?? widget.currentRoute;
+    if (!widget.isPermanent) {
+      navigator.pop(); // Close drawer first
+    }
+    if (activeRoute == routeName) return;
+    navigator.pushNamedAndRemoveUntil(routeName, (route) => false);
   }
 
   @override
   Widget build(BuildContext context) {
-    const double sidebarWidth = 272.0;
+    final screenWidth = MediaQuery.of(context).size.width;
+    final double sidebarWidth = widget.isPermanent
+        ? (screenWidth >= 1200 ? 248.0 : 228.0)
+        : 256.0;
     final profile = ShopProfileService();
 
     return AnimatedBuilder(
       animation: profile,
       builder: (context, _) {
-        const String businessShortName = 'Accessories';
+        final editionLabel = _resolveEditionLabel(profile);
+
         return Container(
           width: sidebarWidth,
           height: double.infinity,
           decoration: BoxDecoration(
             color: AppColors.sidebarBg,
-            boxShadow: isPermanent
-                ? [
-                    BoxShadow(
-                      color: const Color(0xFF060E1A).withValues(alpha: 0.14),
-                      blurRadius: 16,
-                      offset: const Offset(2, 0),
-                    ),
-                  ]
-                : null,
-            border: isPermanent
+            border: widget.isPermanent
                 ? const Border(
                     right: BorderSide(
                       color: AppColors.sidebarDivider,
@@ -63,108 +162,88 @@ class AppSidebar extends StatelessWidget {
           child: SafeArea(
             child: Column(
               children: [
-                // Brand Header with Live Store Name & Logo
-                _buildBrandHeader(context, profile),
+                // 1. Compact Store Header (Logo + Name + Settings Shortcut)
+                _buildStoreHeader(context, profile),
 
                 const Divider(color: AppColors.sidebarDivider, height: 1),
 
-                // Navigation Menu List
+                // 2. Independently Scrollable Navigation List
                 Expanded(
                   child: ListView(
+                    controller: _scrollController,
+                    physics: const ClampingScrollPhysics(),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 16,
+                      horizontal: 12,
+                      vertical: 14,
                     ),
                     children: [
                       _buildSectionHeader('OVERVIEW'),
                       _buildNavItem(
                         context: context,
-                        icon: Icons.grid_view_rounded,
-                        title: 'Dashboard',
-                        subtitle: 'Business Overview & KPIs',
+                        icon: Icons.dashboard_outlined,
+                        label: 'Dashboard',
                         route: '/',
                       ),
 
-                      const SizedBox(height: 18),
-                      _buildSectionHeader('OPERATIONS & SALES'),
+                      const SizedBox(height: 14),
+                      _buildSectionHeader('OPERATIONS'),
                       _buildNavItem(
                         context: context,
-                        icon: Icons.point_of_sale_rounded,
-                        title: 'POS Counter',
-                        subtitle: 'Fast Billing, Barcode & Cart',
+                        icon: Icons.point_of_sale_outlined,
+                        label: 'POS',
                         route: '/add_sale',
-                        isFeaturedAction: true,
+                        matchRoutes: const ['/add_sale', '/pos'],
                       ),
                       _buildNavItem(
                         context: context,
                         icon: Icons.inventory_2_outlined,
-                        title: 'Products & Stock',
-                        subtitle: 'Catalog, SKU & Barcodes',
+                        label: 'Products',
                         route: '/products',
                       ),
                       _buildNavItem(
                         context: context,
                         icon: Icons.receipt_long_outlined,
-                        title: 'Sales & Invoices',
-                        subtitle: 'Billing, Receipts & Returns',
+                        label: 'Sales',
                         route: '/sales',
                       ),
                       _buildNavItem(
                         context: context,
                         icon: Icons.shopping_bag_outlined,
-                        title: 'Purchases & Vendors',
-                        subtitle: 'Stock Inward & Payables',
+                        label: 'Purchases',
                         route: '/purchases',
                       ),
                       _buildNavItem(
                         context: context,
                         icon: Icons.people_outline_rounded,
-                        title: 'Customers & Udhaar',
-                        subtitle: 'Khata, Vasooli & Balances',
+                        label: 'Customer Balances',
                         route: '/customers',
                       ),
                       _buildNavItem(
                         context: context,
                         icon: Icons.account_balance_wallet_outlined,
-                        title: 'Investments & Expenses',
-                        subtitle: 'Capital & Operating Costs',
+                        label: 'Expenses',
                         route: '/investments',
                       ),
                       _buildNavItem(
                         context: context,
-                        icon: Icons.analytics_outlined,
-                        title: 'Reports & Analytics',
-                        subtitle: 'Profit, CSV & PDF Reports',
+                        icon: Icons.bar_chart_rounded,
+                        label: 'Reports',
                         route: '/reports',
                       ),
 
-                      const SizedBox(height: 18),
-                      _buildSectionHeader('STOCK MONITORING'),
+                      const SizedBox(height: 14),
+                      _buildSectionHeader('INVENTORY'),
                       _buildNavItem(
                         context: context,
                         icon: Icons.warning_amber_rounded,
-                        title: 'Low Stock Alerts',
-                        subtitle: 'Reorder Attention List',
+                        label: 'Low Stock',
                         route: '/low_stocks',
-                        badgeColor: AppColors.danger,
                       ),
                       _buildNavItem(
                         context: context,
-                        icon: Icons.verified_outlined,
-                        title: 'In-Stock Catalog',
-                        subtitle: 'Healthy Inventory Items',
+                        icon: Icons.fact_check_outlined,
+                        label: 'In-Stock',
                         route: '/in_stocks',
-                        badgeColor: AppColors.accent,
-                      ),
-
-                      const SizedBox(height: 18),
-                      _buildSectionHeader('STORE SETTINGS'),
-                      _buildActionItem(
-                        context: context,
-                        icon: Icons.storefront_outlined,
-                        title: 'Store & Logo Settings',
-                        subtitle: 'Name, Logo & Receipt Info',
-                        onTap: () => ShopSettingsDialog.show(context),
                       ),
                     ],
                   ),
@@ -172,8 +251,8 @@ class AppSidebar extends StatelessWidget {
 
                 const Divider(color: AppColors.sidebarDivider, height: 1),
 
-                // Footer Status Info
-                _buildFooter(context, businessShortName),
+                // 3. Minimal Fixed Footer (Dynamic Edition + Version)
+                _buildFooter(editionLabel),
               ],
             ),
           ),
@@ -182,23 +261,19 @@ class AppSidebar extends StatelessWidget {
     );
   }
 
-  Widget _buildBrandHeader(BuildContext context, ShopProfileService profile) {
+  Widget _buildStoreHeader(BuildContext context, ShopProfileService profile) {
+    final subtitle = profile.shopTagline.trim();
+
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 18, 12, 18),
+      constraints: const BoxConstraints(minHeight: 64),
+      padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
       child: Row(
         children: [
-          profile.buildLogoWidget(
-            size: 42,
-            borderRadius: 11,
-            shadow: BoxShadow(
-              color: Colors.black.withValues(alpha: 0.25),
-              blurRadius: 8,
-              offset: const Offset(0, 3),
-            ),
-          ),
-          const SizedBox(width: 12),
+          profile.buildLogoWidget(size: 36, borderRadius: 9),
+          const SizedBox(width: 11),
           Expanded(
             child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -207,52 +282,41 @@ class AppSidebar extends StatelessWidget {
                   style: const TextStyle(
                     color: Colors.white,
                     fontWeight: FontWeight.w700,
-                    fontSize: 15,
-                    letterSpacing: 0.1,
+                    fontSize: 14.5,
+                    letterSpacing: -0.1,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(height: 3),
-                Row(
-                  children: [
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: const BoxDecoration(
-                        color: AppColors.accent,
-                        shape: BoxShape.circle,
-                      ),
+                if (subtitle.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      color: AppColors.sidebarTextMuted,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w400,
                     ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        profile.shopTagline.isNotEmpty
-                            ? profile.shopTagline
-                            : 'POS & Inventory',
-                        style: const TextStyle(
-                          color: AppColors.sidebarTextMuted,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ],
             ),
           ),
           IconButton(
             icon: const Icon(
-              Icons.tune_rounded,
+              Icons.edit_outlined,
               color: AppColors.sidebarTextMuted,
-              size: 18,
+              size: 17,
             ),
-            tooltip: 'Store & Logo Settings',
+            tooltip: 'Edit Store Profile',
+            visualDensity: VisualDensity.compact,
             splashRadius: 18,
-            onPressed: () => ShopSettingsDialog.show(context),
+            onPressed: () {
+              if (!widget.isPermanent) Navigator.pop(context);
+              ShopSettingsDialog.show(context);
+            },
           ),
         ],
       ),
@@ -261,14 +325,14 @@ class AppSidebar extends StatelessWidget {
 
   Widget _buildSectionHeader(String title) {
     return Padding(
-      padding: const EdgeInsets.only(left: 10, bottom: 8, top: 2),
+      padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
       child: Text(
         title,
         style: TextStyle(
-          color: AppColors.sidebarTextMuted.withValues(alpha: 0.7),
+          color: AppColors.sidebarTextMuted.withValues(alpha: 0.72),
           fontSize: 10,
           fontWeight: FontWeight.w700,
-          letterSpacing: 1.25,
+          letterSpacing: 1.15,
         ),
       ),
     );
@@ -277,196 +341,77 @@ class AppSidebar extends StatelessWidget {
   Widget _buildNavItem({
     required BuildContext context,
     required IconData icon,
-    required String title,
-    required String subtitle,
+    required String label,
     required String route,
-    Color? badgeColor,
-    bool isFeaturedAction = false,
+    List<String>? matchRoutes,
   }) {
-    final bool isActive = currentRoute == route;
+    final bool isActive = matchRoutes != null
+        ? matchRoutes.contains(widget.currentRoute)
+        : widget.currentRoute == route;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2.5),
+      padding: const EdgeInsets.symmetric(vertical: 1.5),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           onTap: () => _navigateTo(context, route),
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(8),
           hoverColor: AppColors.sidebarHover,
-          splashColor: AppColors.accent.withValues(alpha: 0.16),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          splashColor: AppColors.accent.withValues(alpha: 0.14),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: BoxDecoration(
               color: isActive
                   ? AppColors.accent.withValues(alpha: 0.14)
-                  : (isFeaturedAction
-                      ? AppColors.primary.withValues(alpha: 0.12)
-                      : Colors.transparent),
-              borderRadius: BorderRadius.circular(10),
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
               border: Border.all(
                 color: isActive
-                    ? AppColors.accent.withValues(alpha: 0.45)
-                    : (isFeaturedAction
-                        ? AppColors.accent.withValues(alpha: 0.28)
-                        : Colors.transparent),
+                    ? AppColors.accent.withValues(alpha: 0.35)
+                    : Colors.transparent,
                 width: 1,
               ),
             ),
             child: Row(
               children: [
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
+                Container(
                   width: 3,
-                  height: isActive ? 22 : 0,
+                  height: isActive ? 18 : 0,
                   margin: EdgeInsets.only(right: isActive ? 8 : 0),
                   decoration: BoxDecoration(
                     color: AppColors.accent,
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
                 Container(
-                  width: 32,
-                  height: 32,
+                  width: 30,
+                  height: 30,
                   decoration: BoxDecoration(
                     color: isActive
-                        ? AppColors.primary
-                        : (isFeaturedAction
-                            ? AppColors.primary.withValues(alpha: 0.22)
-                            : AppColors.sidebarHover),
-                    borderRadius: BorderRadius.circular(8),
+                        ? AppColors.accent.withValues(alpha: 0.18)
+                        : AppColors.sidebarHover,
+                    borderRadius: BorderRadius.circular(7),
                   ),
                   child: Icon(
                     icon,
                     size: 17,
                     color: isActive
-                        ? Colors.white
-                        : (isFeaturedAction
-                            ? AppColors.accent
-                            : AppColors.sidebarText.withValues(alpha: 0.85)),
+                        ? AppColors.accent
+                        : AppColors.sidebarText.withValues(alpha: 0.78),
                   ),
                 ),
-                const SizedBox(width: 11),
+                const SizedBox(width: 10),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: TextStyle(
-                          color: isActive
-                              ? Colors.white
-                              : (isFeaturedAction
-                                  ? const Color(0xFF5EEAD4)
-                                  : AppColors.sidebarText),
-                          fontWeight:
-                              isActive ? FontWeight.w700 : FontWeight.w500,
-                          fontSize: 13,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        subtitle,
-                        style: TextStyle(
-                          color: isActive
-                              ? AppColors.sidebarText.withValues(alpha: 0.72)
-                              : AppColors.sidebarTextMuted,
-                          fontSize: 10.5,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-                if (badgeColor != null && !isActive)
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: badgeColor,
-                      shape: BoxShape.circle,
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      color: isActive ? Colors.white : AppColors.sidebarText,
+                      fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
+                      fontSize: 13,
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildActionItem({
-    required BuildContext context,
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required VoidCallback onTap,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2.5),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: () {
-            if (!isPermanent) Navigator.pop(context);
-            onTap();
-          },
-          borderRadius: BorderRadius.circular(10),
-          hoverColor: AppColors.sidebarHover,
-          splashColor: AppColors.accent.withValues(alpha: 0.16),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-            decoration: BoxDecoration(
-              color: AppColors.sidebarHover.withValues(alpha: 0.55),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppColors.sidebarDivider, width: 1),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: AppColors.accent.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(icon, size: 17, color: AppColors.accent),
-                ),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          color: AppColors.sidebarText,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        subtitle,
-                        style: const TextStyle(
-                          color: AppColors.sidebarTextMuted,
-                          fontSize: 10.5,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  size: 16,
-                  color: AppColors.sidebarTextMuted.withValues(alpha: 0.7),
                 ),
               ],
             ),
@@ -476,50 +421,32 @@ class AppSidebar extends StatelessWidget {
     );
   }
 
-  Widget _buildFooter(BuildContext context, String businessShortName) {
+  Widget _buildFooter(String editionLabel) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
       color: AppColors.sidebarFooterBg,
       child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
-              color: AppColors.accent.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(5),
-            ),
-            child: const Icon(
-              Icons.verified_user_outlined,
-              size: 13.5,
-              color: AppColors.accent,
-            ),
-          ),
-          const SizedBox(width: 9),
           Expanded(
             child: Text(
-              '$businessShortName • SQLite Offline',
+              editionLabel,
               style: const TextStyle(
                 color: AppColors.sidebarTextMuted,
-                fontSize: 11,
+                fontSize: 11.5,
                 fontWeight: FontWeight.w500,
               ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: AppColors.sidebarHover,
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: const Text(
-              'v1.0',
-              style: TextStyle(
-                color: AppColors.sidebarTextMuted,
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-              ),
+          const SizedBox(width: 8),
+          Text(
+            _appVersion,
+            style: TextStyle(
+              color: AppColors.sidebarTextMuted.withValues(alpha: 0.8),
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
         ],

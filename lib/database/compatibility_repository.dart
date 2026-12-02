@@ -20,10 +20,21 @@ class CompatibilityRepository {
     return rows.map(AccessoryCategory.fromMap).toList();
   }
 
+  /// Adds a new accessory category. Returns the inserted row id (> 0),
+  /// -1 if a category with the same name already exists (case-insensitive),
+  /// or 0 if the name is empty.
   Future<int> addCategory(String name, String groupType) async {
     final trimmed = name.trim();
     if (trimmed.isEmpty) return 0;
     final db = await _dbHelper.database;
+    final existing = await db.query(
+      'accessory_categories',
+      where: 'LOWER(TRIM(name)) = LOWER(?)',
+      whereArgs: [trimmed],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) return -1;
+
     return await db.insert(
       'accessory_categories',
       {
@@ -32,7 +43,7 @@ class CompatibilityRepository {
         'is_default': 0,
         'created_at': DateTime.now().toIso8601String(),
       },
-      conflictAlgorithm: ConflictAlgorithm.ignore,
+      conflictAlgorithm: ConflictAlgorithm.abort,
     );
   }
 
@@ -43,6 +54,122 @@ class CompatibilityRepository {
       where: 'id = ?',
       whereArgs: [id],
     );
+  }
+
+  /// Returns a map of lowercase trimmed category names to their live product counts.
+  Future<Map<String, int>> getCategoryProductCounts() async {
+    final db = await _dbHelper.database;
+    final rows = await db.rawQuery('''
+      SELECT LOWER(TRIM(category)) AS cat_key, COUNT(*) AS cnt
+      FROM products
+      WHERE category IS NOT NULL AND TRIM(category) != ''
+      GROUP BY LOWER(TRIM(category))
+    ''');
+    final map = <String, int>{};
+    for (final row in rows) {
+      final key = (row['cat_key'] ?? '').toString();
+      if (key.isNotEmpty) {
+        map[key] = (row['cnt'] as num?)?.toInt() ?? 0;
+      }
+    }
+    return map;
+  }
+
+  /// Counts products currently assigned to [categoryName] (case-insensitive).
+  Future<int> countProductsInCategory(String categoryName) async {
+    final trimmed = categoryName.trim();
+    if (trimmed.isEmpty) return 0;
+    final db = await _dbHelper.database;
+    final res = await db.rawQuery(
+      'SELECT COUNT(*) AS cnt FROM products WHERE LOWER(TRIM(category)) = LOWER(?)',
+      [trimmed],
+    );
+    return (res.first['cnt'] as num?)?.toInt() ?? 0;
+  }
+
+  /// Renames or regroups an accessory category atomically, updating all
+  /// products currently assigned to [oldName] so no product links break.
+  /// Returns 1 on success, -1 on duplicate name, or 0 if [newName] is empty.
+  Future<int> updateCategory({
+    required int id,
+    required String oldName,
+    required String newName,
+    required String newGroupType,
+  }) async {
+    final trimmedNew = newName.trim();
+    if (trimmedNew.isEmpty) return 0;
+
+    final db = await _dbHelper.database;
+    final duplicate = await db.query(
+      'accessory_categories',
+      where: 'LOWER(TRIM(name)) = LOWER(?) AND id != ?',
+      whereArgs: [trimmedNew, id],
+      limit: 1,
+    );
+    if (duplicate.isNotEmpty) return -1;
+
+    final nowIso = DateTime.now().toIso8601String();
+    await db.transaction((txn) async {
+      await txn.update(
+        'accessory_categories',
+        {
+          'name': trimmedNew,
+          'group_type': newGroupType,
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+
+      if (oldName.trim().toLowerCase() != trimmedNew.toLowerCase() ||
+          oldName.trim() != trimmedNew) {
+        await txn.rawUpdate(
+          '''
+          UPDATE products
+          SET category = ?, updated_at = ?
+          WHERE LOWER(TRIM(category)) = LOWER(?)
+        ''',
+          [trimmedNew, nowIso, oldName.trim()],
+        );
+      }
+    });
+    return 1;
+  }
+
+  /// Safely deletes a category without ever deleting its products.
+  /// Affected products are reassigned to [reassignToCategory], or marked
+  /// uncategorized (NULL) if [reassignToCategory] is null/empty.
+  Future<int> deleteCategorySafely({
+    required int id,
+    required String categoryName,
+    String? reassignToCategory,
+  }) async {
+    final db = await _dbHelper.database;
+    final nowIso = DateTime.now().toIso8601String();
+    final target = reassignToCategory?.trim();
+    int deleted = 0;
+
+    await db.transaction((txn) async {
+      await txn.rawUpdate(
+        '''
+        UPDATE products
+        SET category = ?, updated_at = ?
+        WHERE LOWER(TRIM(category)) = LOWER(?)
+      ''',
+        [
+          (target != null && target.isNotEmpty) ? target : null,
+          nowIso,
+          categoryName.trim(),
+        ],
+      );
+
+      deleted = await txn.delete(
+        'accessory_categories',
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    });
+
+    return deleted;
   }
 
   // ---------------------------------------------------------------------------

@@ -143,13 +143,22 @@ class _ProductsScreenState extends State<ProductsScreen> {
             ? (_variantsMap[p.id!] ?? const <SellableProductVariant>[])
             : const <SellableProductVariant>[];
 
-        // 1. Search by name, SKU, barcode (+ variant SKU/barcode)
+        // 1. Search by name, SKU, barcode, accessory brand, or compatible device/model
         bool matchesSearch = q.isEmpty;
         if (!matchesSearch) {
           matchesSearch =
               p.name.toLowerCase().contains(q) ||
               (p.sku?.toLowerCase().contains(q) ?? false) ||
               (p.barcode?.toLowerCase().contains(q) ?? false) ||
+              (p.brand?.toLowerCase().contains(q) ?? false) ||
+              (p.category?.toLowerCase().contains(q) ?? false) ||
+              (p.deviceType == 'universal' && 'universal'.contains(q)) ||
+              mappedModels.any(
+                (m) =>
+                    m.name.toLowerCase().contains(q) ||
+                    m.brandName.toLowerCase().contains(q) ||
+                    m.fullLabel.toLowerCase().contains(q),
+              ) ||
               variants.any(
                 (v) =>
                     (v.sku?.toLowerCase().contains(q) ?? false) ||
@@ -500,6 +509,185 @@ class _ProductsScreenState extends State<ProductsScreen> {
     );
   }
 
+  void _showCompatibilityDialog(Product product, List<DeviceModel> models) {
+    final grouped = <String, List<DeviceModel>>{};
+    for (final m in models) {
+      grouped.putIfAbsent(m.brandName, () => []).add(m);
+    }
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+        ),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Compatible Devices',
+              style: AppTheme.cardTitleStyle,
+            ),
+            const SizedBox(height: 2),
+            Text(
+              product.name,
+              style: AppTheme.cardSubtitleStyle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 420,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 340),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final entry in grouped.entries) ...[
+                    Text(
+                      entry.key.toUpperCase(),
+                      style: AppTheme.tableHeaderStyle,
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: entry.value
+                          .map(
+                            (m) => Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.primaryLight,
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(
+                                  color: AppColors.accentSoft,
+                                ),
+                              ),
+                              child: Text(
+                                m.name,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.primaryDark,
+                                ),
+                              ),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _openEditProduct(product);
+            },
+            icon: const Icon(Icons.edit_outlined, size: 15),
+            label: const Text('Edit Compatibility'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCatalogHeader(BuildContext context) {
+    final bool isWide = MediaQuery.of(context).size.width >= 900;
+
+    return Container(
+      height: 68,
+      padding: EdgeInsets.symmetric(horizontal: isWide ? 24 : 14),
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        border: Border(
+          bottom: BorderSide(color: AppColors.cardBorder, width: 1),
+        ),
+      ),
+      child: Row(
+        children: [
+          if (!isWide) ...[
+            IconButton(
+              icon: const Icon(
+                Icons.menu_rounded,
+                color: AppColors.textPrimary,
+              ),
+              tooltip: 'Open Navigation',
+              onPressed: () => Scaffold.maybeOf(context)?.openDrawer(),
+            ),
+            const SizedBox(width: 4),
+          ],
+          const Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Accessories Product Catalog',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                    letterSpacing: -0.2,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                SizedBox(height: 1),
+                Text(
+                  'Manage accessories, stock, pricing and device compatibility.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.textSecondary,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          OutlinedButton.icon(
+            onPressed: () =>
+                CategoryManagementDialog.show(context, onChanged: _loadProducts),
+            icon: const Icon(Icons.category_outlined, size: 15),
+            label: const Text('Categories'),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              minimumSize: const Size(0, 36),
+            ),
+          ),
+          const SizedBox(width: 8),
+          ElevatedButton.icon(
+            onPressed: _openAddProduct,
+            icon: const Icon(Icons.add_rounded, size: 16),
+            label: const Text('Add Accessory'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              minimumSize: const Size(0, 36),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final inStockCount = _products
@@ -519,34 +707,8 @@ class _ProductsScreenState extends State<ProductsScreen> {
     return ResponsiveScaffold(
       title: 'Accessories Product Catalog',
       currentRoute: '/products',
-      actions: [
-        OutlinedButton.icon(
-          onPressed: () =>
-              CategoryManagementDialog.show(context, onChanged: _loadProducts),
-          icon: const Icon(Icons.category_outlined, size: 15),
-          label: const Text('Categories'),
-        ),
-        const SizedBox(width: 8),
-        ElevatedButton.icon(
-          onPressed: _openAddProduct,
-          icon: const Icon(Icons.add_rounded, size: 16),
-          label: const Text('Add Accessory'),
-        ),
-        const SizedBox(width: 8),
-        IconButton(
-          icon: Icon(
-            _isGridView ? Icons.table_rows_outlined : Icons.grid_view_outlined,
-          ),
-          tooltip: _isGridView ? 'Switch to Table View' : 'Switch to Grid View',
-          onPressed: () => setState(() => _isGridView = !_isGridView),
-        ),
-        IconButton(
-          icon: const Icon(Icons.refresh_rounded),
-          tooltip: 'Refresh Catalog',
-          onPressed: _loadProducts,
-        ),
-        const SizedBox(width: 6),
-      ],
+      showAppBar: false,
+      customHeader: _buildCatalogHeader(context),
       body: _isLoading
           ? const Center(
               child: CircularProgressIndicator(color: AppColors.primary),
@@ -555,118 +717,194 @@ class _ProductsScreenState extends State<ProductsScreen> {
               padding: const EdgeInsets.all(16),
               child: Column(
                 children: [
-                  // Summary Strip + Multi-Filter Bar
+                  // Four Summary Cards (Clickable Status Filters)
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final cards = [
+                        _statusSummaryTile(
+                          label: 'Total Accessories',
+                          count: '${_products.length}',
+                          icon: Icons.devices_other_outlined,
+                          color: AppColors.secondary,
+                          iconBg: AppColors.surfaceSubtle,
+                          active: _selectedStatus == 'All',
+                          onTap: () {
+                            _selectedStatus = 'All';
+                            _applyFilters();
+                          },
+                        ),
+                        _statusSummaryTile(
+                          label: 'In Stock',
+                          count: '$inStockCount',
+                          icon: Icons.check_circle_outline_rounded,
+                          color: AppColors.success,
+                          iconBg: AppColors.successLight,
+                          active: _selectedStatus == 'In Stock',
+                          onTap: () {
+                            _selectedStatus = 'In Stock';
+                            _applyFilters();
+                          },
+                        ),
+                        _statusSummaryTile(
+                          label: 'Low Stock',
+                          count: '$lowStockCount',
+                          icon: Icons.warning_amber_rounded,
+                          color: AppColors.warning,
+                          iconBg: AppColors.warningLight,
+                          active: _selectedStatus == 'Low Stock',
+                          onTap: () {
+                            _selectedStatus = 'Low Stock';
+                            _applyFilters();
+                          },
+                        ),
+                        _statusSummaryTile(
+                          label: 'Out of Stock',
+                          count: '$outOfStockCount',
+                          icon: Icons.error_outline_rounded,
+                          color: AppColors.danger,
+                          iconBg: AppColors.dangerLight,
+                          active: _selectedStatus == 'Out of Stock',
+                          onTap: () {
+                            _selectedStatus = 'Out of Stock';
+                            _applyFilters();
+                          },
+                        ),
+                      ];
+
+                      if (constraints.maxWidth >= 680) {
+                        return Row(
+                          children: [
+                            for (int i = 0; i < cards.length; i++) ...[
+                              Expanded(child: cards[i]),
+                              if (i < cards.length - 1)
+                                const SizedBox(width: 12),
+                            ],
+                          ],
+                        );
+                      }
+                      return Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: cards[0]),
+                              const SizedBox(width: 10),
+                              Expanded(child: cards[1]),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(child: cards[2]),
+                              const SizedBox(width: 10),
+                              Expanded(child: cards[3]),
+                            ],
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  // Search & Structured Multi-Filter Bar
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: AppTheme.cardDecoration(),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        // Row 1: Wide Search + Count + Clear Filters + Table/Grid Alternative
                         Row(
                           children: [
-                            _statusSummaryTile(
-                              'Total Accessories',
-                              '${_products.length}',
-                              AppColors.secondary,
-                              _selectedStatus == 'All',
-                              () {
-                                _selectedStatus = 'All';
-                                _applyFilters();
-                              },
-                            ),
-                            const SizedBox(width: 10),
-                            _statusSummaryTile(
-                              'In Stock',
-                              '$inStockCount',
-                              AppColors.success,
-                              _selectedStatus == 'In Stock',
-                              () {
-                                _selectedStatus = 'In Stock';
-                                _applyFilters();
-                              },
-                            ),
-                            const SizedBox(width: 10),
-                            _statusSummaryTile(
-                              'Low Stock',
-                              '$lowStockCount',
-                              AppColors.warning,
-                              _selectedStatus == 'Low Stock',
-                              () {
-                                _selectedStatus = 'Low Stock';
-                                _applyFilters();
-                              },
-                            ),
-                            const SizedBox(width: 10),
-                            _statusSummaryTile(
-                              'Out of Stock',
-                              '$outOfStockCount',
-                              AppColors.danger,
-                              _selectedStatus == 'Out of Stock',
-                              () {
-                                _selectedStatus = 'Out of Stock';
-                                _applyFilters();
-                              },
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        const Divider(height: 1, color: AppColors.cardBorder),
-                        const SizedBox(height: 12),
-                        // Filter Controls
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            SizedBox(
-                              width: 260,
-                              height: 38,
-                              child: TextField(
-                                controller: _searchController,
-                                onChanged: (v) {
-                                  _searchQuery = v;
-                                  _applyFilters();
-                                },
-                                style: const TextStyle(fontSize: 12.5),
-                                decoration: InputDecoration(
-                                  hintText: 'Search name, SKU, or barcode...',
-                                  prefixIcon: const Icon(
-                                    Icons.search_rounded,
-                                    size: 17,
-                                    color: AppColors.textMuted,
-                                  ),
-                                  suffixIcon: _searchQuery.isNotEmpty
-                                      ? IconButton(
-                                          icon: const Icon(
-                                            Icons.close_rounded,
-                                            size: 15,
-                                          ),
-                                          onPressed: () {
-                                            _searchController.clear();
-                                            _searchQuery = '';
-                                            _applyFilters();
-                                          },
-                                        )
-                                      : null,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
+                            Expanded(
+                              child: SizedBox(
+                                height: 38,
+                                child: TextField(
+                                  controller: _searchController,
+                                  onChanged: (v) {
+                                    _searchQuery = v;
+                                    _applyFilters();
+                                  },
+                                  style: const TextStyle(fontSize: 12.5),
+                                  decoration: InputDecoration(
+                                    hintText:
+                                        'Search by product name, SKU, barcode, accessory brand, or compatible model...',
+                                    prefixIcon: const Icon(
+                                      Icons.search_rounded,
+                                      size: 17,
+                                      color: AppColors.textMuted,
+                                    ),
+                                    suffixIcon: _searchQuery.isNotEmpty
+                                        ? IconButton(
+                                            icon: const Icon(
+                                              Icons.close_rounded,
+                                              size: 15,
+                                            ),
+                                            tooltip: 'Clear search',
+                                            onPressed: () {
+                                              _searchController.clear();
+                                              _searchQuery = '';
+                                              _applyFilters();
+                                            },
+                                          )
+                                        : null,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                            _dropdownFilter<String>(
+                            const SizedBox(width: 12),
+                            Text(
+                              '${_filteredProducts.length} of ${_products.length}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textSecondary,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                            if (_hasActiveFilters) ...[
+                              const SizedBox(width: 8),
+                              TextButton.icon(
+                                onPressed: _resetFilters,
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  minimumSize: const Size(0, 32),
+                                ),
+                                icon: const Icon(
+                                  Icons.clear_all_rounded,
+                                  size: 15,
+                                ),
+                                label: const Text('Clear Filters'),
+                              ),
+                            ],
+                            const SizedBox(width: 10),
+                            _buildViewModeToggle(),
+                          ],
+                        ),
+
+                        const SizedBox(height: 10),
+
+                        // Row 2: 5 Filters Efficiently Distributed Across Desktop Width
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final categoryDropdown = _dropdownFilter<String>(
                               label: 'Category',
                               value:
                                   _categoryOptions.contains(_selectedCategory)
                                   ? _selectedCategory
                                   : 'All',
-                              width: 170,
                               items: _categoryOptions
                                   .map(
                                     (c) => DropdownMenuItem(
                                       value: c,
                                       child: Text(
-                                        c,
+                                        c == 'All' ? 'All Categories' : c,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(fontSize: 12),
                                       ),
@@ -679,41 +917,47 @@ class _ProductsScreenState extends State<ProductsScreen> {
                                   _applyFilters();
                                 }
                               },
-                            ),
-                            _dropdownFilter<String>(
-                              label: 'Brand',
-                              value: _brandOptions.contains(_selectedBrand)
-                                  ? _selectedBrand
-                                  : 'All',
-                              width: 145,
-                              items: _brandOptions
-                                  .map(
-                                    (b) => DropdownMenuItem(
-                                      value: b,
-                                      child: Text(
-                                        b,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(fontSize: 12),
-                                      ),
-                                    ),
-                                  )
-                                  .toList(),
-                              onChanged: (v) {
-                                if (v != null) {
-                                  _selectedBrand = v;
-                                  _applyFilters();
-                                }
-                              },
-                            ),
-                            _dropdownFilter<int?>(
+                            );
+
+                            final accessoryBrandDropdown =
+                                _dropdownFilter<String>(
+                                  label: 'Accessory Brand',
+                                  value: _brandOptions.contains(_selectedBrand)
+                                      ? _selectedBrand
+                                      : 'All',
+                                  items: _brandOptions
+                                      .map(
+                                        (b) => DropdownMenuItem(
+                                          value: b,
+                                          child: Text(
+                                            b == 'All'
+                                                ? 'All Accessory Brands'
+                                                : b,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                                  onChanged: (v) {
+                                    if (v != null) {
+                                      _selectedBrand = v;
+                                      _applyFilters();
+                                    }
+                                  },
+                                );
+
+                            final deviceBrandDropdown = _dropdownFilter<int?>(
                               label: 'Device Brand',
                               value: _selectedCompatBrandId,
-                              width: 155,
                               items: [
                                 const DropdownMenuItem<int?>(
                                   value: null,
                                   child: Text(
                                     'All Device Brands',
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(fontSize: 12),
                                   ),
                                 ),
@@ -733,16 +977,17 @@ class _ProductsScreenState extends State<ProductsScreen> {
                                 _selectedCompatModelId = null;
                                 _applyFilters();
                               },
-                            ),
-                            _dropdownFilter<int?>(
+                            );
+
+                            final compatModelDropdown = _dropdownFilter<int?>(
                               label: 'Compatible Model',
                               value: _selectedCompatModelId,
-                              width: 175,
                               items: [
                                 const DropdownMenuItem<int?>(
                                   value: null,
                                   child: Text(
                                     'All Models',
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(fontSize: 12),
                                   ),
                                 ),
@@ -761,11 +1006,11 @@ class _ProductsScreenState extends State<ProductsScreen> {
                                 _selectedCompatModelId = v;
                                 _applyFilters();
                               },
-                            ),
-                            _dropdownFilter<String>(
+                            );
+
+                            final statusDropdown = _dropdownFilter<String>(
                               label: 'Status',
                               value: _selectedStatus,
-                              width: 135,
                               items:
                                   const [
                                         'All',
@@ -777,7 +1022,8 @@ class _ProductsScreenState extends State<ProductsScreen> {
                                         (s) => DropdownMenuItem(
                                           value: s,
                                           child: Text(
-                                            s,
+                                            s == 'All' ? 'All Statuses' : s,
+                                            overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
                                               fontSize: 12,
                                             ),
@@ -791,25 +1037,62 @@ class _ProductsScreenState extends State<ProductsScreen> {
                                   _applyFilters();
                                 }
                               },
-                            ),
-                            if (_hasActiveFilters)
-                              TextButton.icon(
-                                onPressed: _resetFilters,
-                                icon: const Icon(
-                                  Icons.clear_all_rounded,
-                                  size: 15,
+                            );
+
+                            if (constraints.maxWidth >= 820) {
+                              return Row(
+                                children: [
+                                  Expanded(flex: 20, child: categoryDropdown),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    flex: 20,
+                                    child: accessoryBrandDropdown,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    flex: 19,
+                                    child: deviceBrandDropdown,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    flex: 24,
+                                    child: compatModelDropdown,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(flex: 17, child: statusDropdown),
+                                ],
+                              );
+                            }
+
+                            return Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: [
+                                SizedBox(width: 185, child: categoryDropdown),
+                                SizedBox(
+                                  width: 185,
+                                  child: accessoryBrandDropdown,
                                 ),
-                                label: const Text('Clear'),
-                              ),
-                          ],
+                                SizedBox(
+                                  width: 175,
+                                  child: deviceBrandDropdown,
+                                ),
+                                SizedBox(
+                                  width: 200,
+                                  child: compatModelDropdown,
+                                ),
+                                SizedBox(width: 155, child: statusDropdown),
+                              ],
+                            );
+                          },
                         ),
                       ],
                     ),
                   ),
 
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
 
-                  // Table / Grid Body
+                  // Table (Default) / Grid (Optional Alternative) Body
                   Expanded(
                     child: _filteredProducts.isEmpty
                         ? Center(
@@ -818,13 +1101,13 @@ class _ProductsScreenState extends State<ProductsScreen> {
                               child: ErpEmptyState(
                                 icon: Icons.inventory_2_outlined,
                                 title: _hasActiveFilters
-                                    ? 'No accessories match the current filters'
-                                    : 'No accessories in catalog yet',
+                                    ? 'No accessories match your filters'
+                                    : 'Your accessory catalog is empty',
                                 description: _hasActiveFilters
-                                    ? 'Clear one or more filters to view all products.'
-                                    : 'Add mobile and laptop accessories with structured compatibility, specifications, and pricing.',
+                                    ? 'Adjust your search, accessory brand, device brand, or compatible model filter to see more items.'
+                                    : 'Add your first mobile or laptop accessory to start managing stock, prices and device compatibility.',
                                 actionLabel: _hasActiveFilters
-                                    ? 'Reset Filters'
+                                    ? 'Clear Filters'
                                     : 'Add First Accessory',
                                 onAction: _hasActiveFilters
                                     ? _resetFilters
@@ -842,22 +1125,81 @@ class _ProductsScreenState extends State<ProductsScreen> {
     );
   }
 
+  Widget _buildViewModeToggle() {
+    return Container(
+      height: 36,
+      padding: const EdgeInsets.all(2.5),
+      decoration: BoxDecoration(
+        color: AppColors.background,
+        borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+        border: Border.all(color: AppColors.cardBorder),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _viewToggleButton(
+            icon: Icons.table_rows_outlined,
+            tooltip: 'Table View',
+            active: !_isGridView,
+            onTap: () => setState(() => _isGridView = false),
+          ),
+          _viewToggleButton(
+            icon: Icons.grid_view_outlined,
+            tooltip: 'Grid View',
+            active: _isGridView,
+            onTap: () => setState(() => _isGridView = true),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _viewToggleButton({
+    required IconData icon,
+    required String tooltip,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(4),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          decoration: BoxDecoration(
+            color: active ? AppColors.surface : Colors.transparent,
+            borderRadius: BorderRadius.circular(4),
+            border: active
+                ? Border.all(color: AppColors.cardBorder, width: 0.8)
+                : null,
+          ),
+          child: Icon(
+            icon,
+            size: 16,
+            color: active ? AppColors.primary : AppColors.textMuted,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildDesktopTableView() {
     return Container(
       decoration: AppTheme.cardDecoration(),
       clipBehavior: Clip.antiAlias,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final double tableWidth = constraints.maxWidth > 1120
+          final double tableWidth = constraints.maxWidth > 1180
               ? constraints.maxWidth
-              : 1120;
+              : 1180;
           return SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: SizedBox(
               width: tableWidth,
               child: Column(
                 children: [
-                  // Header
+                  // Header (10 Recommended ERP Columns)
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
@@ -866,28 +1208,17 @@ class _ProductsScreenState extends State<ProductsScreen> {
                     color: AppColors.background,
                     child: const Row(
                       children: [
-                        SizedBox(
-                          width: 48,
-                          child: Text('IMG', style: AppTheme.tableHeaderStyle),
-                        ),
                         Expanded(
-                          flex: 22,
+                          flex: 24,
                           child: Text(
-                            'PRODUCT NAME',
+                            'PRODUCT',
                             style: AppTheme.tableHeaderStyle,
                           ),
                         ),
                         Expanded(
-                          flex: 14,
+                          flex: 12,
                           child: Text(
-                            'SKU / BARCODE',
-                            style: AppTheme.tableHeaderStyle,
-                          ),
-                        ),
-                        Expanded(
-                          flex: 11,
-                          child: Text(
-                            'BRAND',
+                            'ACCESSORY BRAND',
                             style: AppTheme.tableHeaderStyle,
                           ),
                         ),
@@ -899,9 +1230,32 @@ class _ProductsScreenState extends State<ProductsScreen> {
                           ),
                         ),
                         Expanded(
-                          flex: 17,
+                          flex: 20,
                           child: Text(
-                            'COMPATIBLE DEVICE / MODEL',
+                            'COMPATIBLE DEVICES',
+                            style: AppTheme.tableHeaderStyle,
+                          ),
+                        ),
+                        Expanded(
+                          flex: 13,
+                          child: Text(
+                            'SKU / BARCODE',
+                            style: AppTheme.tableHeaderStyle,
+                          ),
+                        ),
+                        Expanded(
+                          flex: 10,
+                          child: Text(
+                            'COST PRICE',
+                            textAlign: TextAlign.right,
+                            style: AppTheme.tableHeaderStyle,
+                          ),
+                        ),
+                        Expanded(
+                          flex: 10,
+                          child: Text(
+                            'SELLING PRICE',
+                            textAlign: TextAlign.right,
                             style: AppTheme.tableHeaderStyle,
                           ),
                         ),
@@ -916,29 +1270,13 @@ class _ProductsScreenState extends State<ProductsScreen> {
                         Expanded(
                           flex: 10,
                           child: Text(
-                            'PURCHASE',
-                            textAlign: TextAlign.right,
-                            style: AppTheme.tableHeaderStyle,
-                          ),
-                        ),
-                        Expanded(
-                          flex: 10,
-                          child: Text(
-                            'SELLING',
-                            textAlign: TextAlign.right,
-                            style: AppTheme.tableHeaderStyle,
-                          ),
-                        ),
-                        Expanded(
-                          flex: 11,
-                          child: Text(
                             'STATUS',
                             textAlign: TextAlign.center,
                             style: AppTheme.tableHeaderStyle,
                           ),
                         ),
                         SizedBox(
-                          width: 104,
+                          width: 100,
                           child: Text(
                             'ACTIONS',
                             textAlign: TextAlign.right,
@@ -973,10 +1311,98 @@ class _ProductsScreenState extends State<ProductsScreen> {
     );
   }
 
+  Widget _buildCompatibilityCell(Product p) {
+    final models = p.id != null
+        ? (_compatibilityMap[p.id!] ?? const <DeviceModel>[])
+        : const <DeviceModel>[];
+
+    if (models.isNotEmpty) {
+      final visible = models.take(2).toList();
+      final remaining = models.length - visible.length;
+      return Wrap(
+        spacing: 4,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          ...visible.map(
+            (m) => Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceSubtle,
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: AppColors.cardBorder),
+              ),
+              child: Text(
+                m.fullLabel,
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          if (remaining > 0)
+            InkWell(
+              onTap: () => _showCompatibilityDialog(p, models),
+              borderRadius: BorderRadius.circular(4),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 2.5,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryLight,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: AppColors.accentSoft),
+                ),
+                child: Text(
+                  '+$remaining more',
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primaryDark,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    }
+
+    if (p.deviceType == 'universal') {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+          decoration: BoxDecoration(
+            color: AppColors.primaryLight,
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: AppColors.accentSoft),
+          ),
+          child: const Text(
+            'Universal',
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: AppColors.primaryDark,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return const Text(
+      'Not specified',
+      style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+    );
+  }
+
   Widget _buildTableRow(Product p) {
     final statusColor = _stockColor(p);
     final statusBg = _stockBg(p);
-    final compatText = _compatibilitySummary(p);
     final variants = p.id != null
         ? (_variantsMap[p.id!] ?? const <SellableProductVariant>[])
         : const <SellableProductVariant>[];
@@ -988,138 +1414,127 @@ class _ProductsScreenState extends State<ProductsScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
         child: Row(
           children: [
-            // Product Image
-            SizedBox(
-              width: 48,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: _buildThumbnail(p, size: 36),
+            // 1. Product (Thumbnail + Name + Variants)
+            Expanded(
+              flex: 24,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: Row(
+                  children: [
+                    _buildThumbnail(p, size: 36),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            p.name,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textPrimary,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (variants.isNotEmpty)
+                            Text(
+                              '${variants.length} variant${variants.length == 1 ? '' : 's'}',
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                color: AppColors.primaryDark,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-            // Product Name
+            // 2. Accessory Brand
             Expanded(
-              flex: 22,
+              flex: 12,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Text(
+                  p.brand?.isNotEmpty == true ? p.brand! : '—',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: p.brand?.isNotEmpty == true
+                        ? FontWeight.w600
+                        : FontWeight.w400,
+                    color: p.brand?.isNotEmpty == true
+                        ? AppColors.textPrimary
+                        : AppColors.textMuted,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+            // 3. Category
+            Expanded(
+              flex: 13,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Text(
+                  p.category?.isNotEmpty == true ? p.category! : 'Uncategorized',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: p.category?.isNotEmpty == true
+                        ? AppColors.textSecondary
+                        : AppColors.textMuted,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+            // 4. Compatible Devices (Compact Chips + Full Details Modal)
+            Expanded(
+              flex: 20,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: _buildCompatibilityCell(p),
+              ),
+            ),
+            // 5. SKU / Barcode
+            Expanded(
+              flex: 13,
               child: Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      p.name,
+                      p.sku?.isNotEmpty == true ? p.sku! : '—',
                       style: const TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: AppColors.textPrimary,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    if (variants.isNotEmpty)
-                      Text(
-                        '${variants.length} variant${variants.length == 1 ? '' : 's'}',
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          color: AppColors.primaryDark,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            // SKU / Barcode
-            Expanded(
-              flex: 14,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    p.sku?.isNotEmpty == true ? p.sku! : '—',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (p.barcode?.isNotEmpty == true)
-                    Text(
-                      p.barcode!,
-                      style: const TextStyle(
-                        fontSize: 10.5,
-                        color: AppColors.textMuted,
                         fontFeatures: [FontFeature.tabularFigures()],
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                ],
-              ),
-            ),
-            // Brand
-            Expanded(
-              flex: 11,
-              child: Text(
-                p.brand?.isNotEmpty == true ? p.brand! : '—',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            // Category
-            Expanded(
-              flex: 13,
-              child: Text(
-                p.category?.isNotEmpty == true ? p.category! : 'Uncategorized',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            // Compatible Device / Model
-            Expanded(
-              flex: 17,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Text(
-                  compatText,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: compatText == 'Universal'
-                        ? FontWeight.w500
-                        : FontWeight.w600,
-                    color: compatText.contains('Unspecified')
-                        ? AppColors.textMuted
-                        : AppColors.textPrimary,
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+                    if (p.barcode?.isNotEmpty == true)
+                      Text(
+                        p.barcode!,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          color: AppColors.textMuted,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                  ],
                 ),
               ),
             ),
-            // Stock Quantity
-            Expanded(
-              flex: 9,
-              child: Text(
-                '${p.currentQuantity} ${p.unit}',
-                textAlign: TextAlign.right,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: statusColor,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-            // Purchase Price
+            // 6. Cost Price
             Expanded(
               flex: 10,
               child: Text(
@@ -1132,7 +1547,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
                 ),
               ),
             ),
-            // Selling Price
+            // 7. Selling Price
             Expanded(
               flex: 10,
               child: Text(
@@ -1146,9 +1561,23 @@ class _ProductsScreenState extends State<ProductsScreen> {
                 ),
               ),
             ),
-            // Stock Status
+            // 8. Stock Quantity
             Expanded(
-              flex: 11,
+              flex: 9,
+              child: Text(
+                '${p.currentQuantity} ${p.unit}',
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: statusColor,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            // 9. Stock Status
+            Expanded(
+              flex: 10,
               child: Center(
                 child: Container(
                   padding: const EdgeInsets.symmetric(
@@ -1172,9 +1601,9 @@ class _ProductsScreenState extends State<ProductsScreen> {
                 ),
               ),
             ),
-            // Actions
+            // 10. Actions
             SizedBox(
-              width: 104,
+              width: 100,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
@@ -1391,47 +1820,64 @@ class _ProductsScreenState extends State<ProductsScreen> {
     );
   }
 
-  Widget _statusSummaryTile(
-    String label,
-    String count,
-    Color color,
-    bool active,
-    VoidCallback onTap,
-  ) {
-    return Expanded(
+  Widget _statusSummaryTile({
+    required String label,
+    required String count,
+    required IconData icon,
+    required Color color,
+    required Color iconBg,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(AppTheme.radiusLg),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+        hoverColor: AppColors.surfaceHover,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: active
-                ? color.withValues(alpha: 0.08)
-                : AppColors.background,
-            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            border: Border.all(color: active ? color : AppColors.cardBorder),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: AppTheme.cardDecoration(
+            borderColor: active ? color : null,
           ),
           child: Row(
             children: [
-              Expanded(
-                child: Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textSecondary,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                 ),
+                child: Icon(icon, size: 17, color: color),
               ),
-              Text(
-                count,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: color,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textSecondary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      count,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: color,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -1444,12 +1890,10 @@ class _ProductsScreenState extends State<ProductsScreen> {
   Widget _dropdownFilter<T>({
     required String label,
     required T value,
-    required double width,
     required List<DropdownMenuItem<T>> items,
     required ValueChanged<T?> onChanged,
   }) {
     return SizedBox(
-      width: width,
       height: 38,
       child: DropdownButtonFormField<T>(
         key: ValueKey('$label-$value'),

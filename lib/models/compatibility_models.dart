@@ -110,6 +110,8 @@ class DeviceModel {
 }
 
 /// Structured optional specifications for Mobile & Laptop accessories.
+/// Persisted inside the existing `products.specifications_json` JSON column
+/// (no SQLite schema migration required).
 class ProductSpecifications {
   final String? connectorType;
   final String? wattage;
@@ -118,6 +120,12 @@ class ProductSpecifications {
   final String? capacity;
   final String? material;
   final String? warrantyPeriod;
+  final String? output;
+  final String? connectionType;
+  final String? protectorType;
+  final String? laptopSize;
+  final String? interfaceType;
+  final String? accessoryType;
 
   const ProductSpecifications({
     this.connectorType,
@@ -127,6 +135,12 @@ class ProductSpecifications {
     this.capacity,
     this.material,
     this.warrantyPeriod,
+    this.output,
+    this.connectionType,
+    this.protectorType,
+    this.laptopSize,
+    this.interfaceType,
+    this.accessoryType,
   });
 
   bool get isEmpty => nonEmptyEntries.isEmpty;
@@ -134,13 +148,31 @@ class ProductSpecifications {
   Map<String, String> get nonEmptyEntries {
     final map = <String, String>{};
     if (connectorType != null && connectorType!.trim().isNotEmpty) {
-      map['Connector'] = connectorType!.trim();
+      map['Connector Type'] = connectorType!.trim();
     }
     if (wattage != null && wattage!.trim().isNotEmpty) {
       map['Wattage'] = wattage!.trim();
     }
     if (cableLength != null && cableLength!.trim().isNotEmpty) {
       map['Cable Length'] = cableLength!.trim();
+    }
+    if (output != null && output!.trim().isNotEmpty) {
+      map['Output'] = output!.trim();
+    }
+    if (connectionType != null && connectionType!.trim().isNotEmpty) {
+      map['Connection Type'] = connectionType!.trim();
+    }
+    if (protectorType != null && protectorType!.trim().isNotEmpty) {
+      map['Protector Type'] = protectorType!.trim();
+    }
+    if (laptopSize != null && laptopSize!.trim().isNotEmpty) {
+      map['Laptop Size'] = laptopSize!.trim();
+    }
+    if (interfaceType != null && interfaceType!.trim().isNotEmpty) {
+      map['Interface'] = interfaceType!.trim();
+    }
+    if (accessoryType != null && accessoryType!.trim().isNotEmpty) {
+      map['Type'] = accessoryType!.trim();
     }
     if (color != null && color!.trim().isNotEmpty) {
       map['Color'] = color!.trim();
@@ -172,6 +204,18 @@ class ProductSpecifications {
           'material': material!.trim(),
         if (warrantyPeriod != null && warrantyPeriod!.trim().isNotEmpty)
           'warranty_period': warrantyPeriod!.trim(),
+        if (output != null && output!.trim().isNotEmpty)
+          'output': output!.trim(),
+        if (connectionType != null && connectionType!.trim().isNotEmpty)
+          'connection_type': connectionType!.trim(),
+        if (protectorType != null && protectorType!.trim().isNotEmpty)
+          'protector_type': protectorType!.trim(),
+        if (laptopSize != null && laptopSize!.trim().isNotEmpty)
+          'laptop_size': laptopSize!.trim(),
+        if (interfaceType != null && interfaceType!.trim().isNotEmpty)
+          'interface_type': interfaceType!.trim(),
+        if (accessoryType != null && accessoryType!.trim().isNotEmpty)
+          'accessory_type': accessoryType!.trim(),
       };
 
   String? toJsonString() {
@@ -194,58 +238,67 @@ class ProductSpecifications {
         capacity: decoded['capacity']?.toString(),
         material: decoded['material']?.toString(),
         warrantyPeriod: decoded['warranty_period']?.toString(),
+        output: decoded['output']?.toString(),
+        connectionType: decoded['connection_type']?.toString(),
+        protectorType: decoded['protector_type']?.toString(),
+        laptopSize: decoded['laptop_size']?.toString(),
+        interfaceType: decoded['interface_type']?.toString(),
+        accessoryType: decoded['accessory_type']?.toString(),
       );
     } catch (_) {
       return const ProductSpecifications();
     }
   }
 
-  /// Returns the most relevant specification field keys for a given accessory
-  /// category so the form surfaces useful fields without clutter.
-  static Set<String> relevantKeysForCategory(String? category) {
+  /// Returns only the relevant specification keys for the selected accessory
+  /// category so users never see irrelevant specification fields.
+  static List<String> relevantKeysForCategory(String? category) {
     final c = (category ?? '').trim().toLowerCase();
-    if (c.contains('cover') || c.contains('case')) {
-      return {'color', 'material'};
-    }
-    if (c.contains('screen') || c.contains('protector') || c.contains('glass')) {
-      return {'material', 'color'};
+    if (c.isEmpty) return const [];
+
+    if (c.contains('laptop') && c.contains('charger')) {
+      return const ['connector_type', 'wattage'];
     }
     if (c.contains('charger') || c.contains('adapter')) {
-      return {'connector_type', 'wattage', 'cable_length', 'color', 'warranty_period'};
+      return const ['connector_type', 'wattage'];
     }
     if (c.contains('cable')) {
-      return {'connector_type', 'cable_length', 'wattage', 'color', 'material', 'warranty_period'};
+      return const ['connector_type', 'cable_length'];
     }
     if (c.contains('power bank')) {
-      return {'capacity', 'wattage', 'connector_type', 'color', 'warranty_period'};
+      return const ['capacity', 'output'];
     }
-    if (c.contains('earphone') || c.contains('headphone') || c.contains('speaker')) {
-      return {'connector_type', 'color', 'warranty_period'};
+    if (c.contains('earphone') ||
+        c.contains('headphone') ||
+        c.contains('speaker') ||
+        c.contains('audio')) {
+      return const ['connection_type', 'connector_type'];
     }
-    if (c.contains('battery') || c.contains('batteries')) {
-      return {'capacity', 'wattage', 'warranty_period'};
+    if (c.contains('cover') || c.contains('case')) {
+      return const ['color', 'material'];
     }
-    if (c.contains('ram') || c.contains('ssd')) {
-      return {'capacity', 'connector_type', 'warranty_period'};
+    if (c.contains('screen') || c.contains('protector') || c.contains('glass')) {
+      return const ['protector_type'];
     }
-    if (c.contains('hub')) {
-      return {'connector_type', 'wattage', 'cable_length', 'color', 'warranty_period'};
-    }
-    if (c.contains('bag') || c.contains('stand') || c.contains('cooling')) {
-      return {'color', 'material', 'warranty_period'};
+    if (c.contains('bag') || c.contains('sleeve')) {
+      return const ['laptop_size', 'material'];
     }
     if (c.contains('keyboard') || c.contains('mouse') || c.contains('mice')) {
-      return {'connector_type', 'color', 'warranty_period'};
+      return const ['connection_type', 'interface_type'];
     }
-    return {
-      'connector_type',
-      'wattage',
-      'cable_length',
-      'color',
-      'capacity',
-      'material',
-      'warranty_period',
-    };
+    if (c.contains('ram') || c.contains('ssd') || c.contains('storage')) {
+      return const ['capacity', 'interface_type', 'accessory_type'];
+    }
+    if (c.contains('hub')) {
+      return const ['connector_type', 'interface_type', 'wattage'];
+    }
+    if (c.contains('battery') || c.contains('batteries')) {
+      return const ['capacity', 'wattage'];
+    }
+    if (c.contains('stand') || c.contains('cooling')) {
+      return const ['material', 'color'];
+    }
+    return const ['color', 'material'];
   }
 }
 
