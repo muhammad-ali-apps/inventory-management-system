@@ -66,6 +66,7 @@ class AppTheme {
         seedColor: AppColors.primary,
         primary: AppColors.primary,
         secondary: AppColors.secondary,
+        tertiary: AppColors.accent,
         surface: AppColors.surface,
         error: AppColors.danger,
       ),
@@ -139,8 +140,8 @@ class AppTheme {
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(radiusMd),
           borderSide: const BorderSide(
-            color: AppColors.primary,
-            width: 1.5,
+            color: AppColors.accent,
+            width: 1.6,
           ),
         ),
         hintStyle: const TextStyle(

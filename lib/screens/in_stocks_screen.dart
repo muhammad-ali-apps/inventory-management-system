@@ -4,6 +4,7 @@ import '../database/product_repository.dart';
 import '../models/dashboard_models.dart';
 import '../models/product_model.dart';
 import '../utils/constants.dart';
+import '../widgets/app_shell.dart';
 import '../widgets/dashboard/common/erp_empty_state.dart';
 import '../widgets/responsive_scaffold.dart';
 
@@ -14,7 +15,13 @@ class InStocksScreen extends StatefulWidget {
   State<InStocksScreen> createState() => _InStocksScreenState();
 }
 
-class _InStocksScreenState extends State<InStocksScreen> {
+class _InStocksScreenState extends State<InStocksScreen>
+    with AppShellTabRefreshMixin<InStocksScreen> {
+  @override
+  String get shellTabRoute => '/in_stocks';
+
+  @override
+  void onShellTabRefreshed() => _loadInStockProducts(showFullLoader: false);
   final ProductRepository _productRepo = ProductRepository();
   final TextEditingController _searchController = TextEditingController();
 

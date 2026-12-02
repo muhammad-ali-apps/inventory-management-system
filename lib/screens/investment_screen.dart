@@ -6,6 +6,7 @@ import '../database/investment_repository.dart';
 import '../models/dashboard_models.dart';
 import '../models/investment_model.dart';
 import '../utils/constants.dart';
+import '../widgets/app_shell.dart';
 import '../widgets/dashboard/common/erp_empty_state.dart';
 import '../widgets/responsive_scaffold.dart';
 
@@ -16,7 +17,13 @@ class InvestmentsScreen extends StatefulWidget {
   _InvestmentsScreenState createState() => _InvestmentsScreenState();
 }
 
-class _InvestmentsScreenState extends State<InvestmentsScreen> {
+class _InvestmentsScreenState extends State<InvestmentsScreen>
+    with AppShellTabRefreshMixin<InvestmentsScreen> {
+  @override
+  String get shellTabRoute => '/investments';
+
+  @override
+  void onShellTabRefreshed() => _loadInvestments(showFullLoader: false);
   static final DateFormat _dateFmt = DateFormat('dd MMM yyyy');
   static final List<TextInputFormatter> _decimalFormatters = [
     FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),

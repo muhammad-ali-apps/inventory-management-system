@@ -9,6 +9,7 @@ import '../models/dashboard_models.dart';
 import '../models/sale_model.dart';
 import '../services/shop_profile_service.dart';
 import '../utils/constants.dart';
+import '../widgets/app_shell.dart';
 import '../widgets/dashboard/common/erp_empty_state.dart';
 import '../widgets/responsive_scaffold.dart';
 
@@ -19,7 +20,13 @@ class CustomersScreen extends StatefulWidget {
   _CustomersScreenState createState() => _CustomersScreenState();
 }
 
-class _CustomersScreenState extends State<CustomersScreen> {
+class _CustomersScreenState extends State<CustomersScreen>
+    with AppShellTabRefreshMixin<CustomersScreen> {
+  @override
+  String get shellTabRoute => '/customers';
+
+  @override
+  void onShellTabRefreshed() => _loadData(showFullLoader: false);
   static final DateFormat _dateFmt = DateFormat('dd MMM yyyy');
   static final List<TextInputFormatter> _decimalFormatters = [
     FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
@@ -221,7 +228,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-        borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+        borderSide: const BorderSide(color: AppColors.accent, width: 1.6),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(AppTheme.radiusSm),
@@ -870,7 +877,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 icon: const Icon(Icons.check_rounded, size: 17),
                 label: const Text('Record Payment'),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.success,
+                  backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white,
                 ),
               ),
@@ -1215,7 +1222,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 _openReceivePaymentDialog(customer);
               },
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.success,
+                backgroundColor: AppColors.primary,
                 foregroundColor: Colors.white,
               ),
               icon: const Icon(Icons.payments_outlined, size: 15),

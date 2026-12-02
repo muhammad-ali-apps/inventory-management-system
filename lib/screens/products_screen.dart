@@ -7,6 +7,7 @@ import '../models/compatibility_models.dart';
 import '../models/dashboard_models.dart';
 import '../models/product_model.dart';
 import '../utils/constants.dart';
+import '../widgets/app_shell.dart';
 import '../widgets/category_management_dialog.dart';
 import '../widgets/dashboard/common/erp_empty_state.dart';
 import '../widgets/product_form_dialog.dart';
@@ -20,7 +21,13 @@ class ProductsScreen extends StatefulWidget {
   _ProductsScreenState createState() => _ProductsScreenState();
 }
 
-class _ProductsScreenState extends State<ProductsScreen> {
+class _ProductsScreenState extends State<ProductsScreen>
+    with AppShellTabRefreshMixin<ProductsScreen> {
+  @override
+  String get shellTabRoute => '/products';
+
+  @override
+  void onShellTabRefreshed() => _loadProducts(showFullLoader: false);
   final ProductRepository _productRepo = ProductRepository();
   final CompatibilityRepository _compatRepo = CompatibilityRepository();
   final TextEditingController _searchController = TextEditingController();
@@ -56,8 +63,10 @@ class _ProductsScreenState extends State<ProductsScreen> {
     super.dispose();
   }
 
-  Future<void> _loadProducts() async {
-    setState(() => _isLoading = true);
+  Future<void> _loadProducts({bool showFullLoader = true}) async {
+    if (showFullLoader) {
+      setState(() => _isLoading = true);
+    }
     try {
       final results = await Future.wait<dynamic>([
         _productRepo.getAllProducts(),

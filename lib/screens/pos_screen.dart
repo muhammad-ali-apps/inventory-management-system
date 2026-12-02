@@ -14,6 +14,7 @@ import '../models/product_model.dart';
 import '../models/sale_model.dart';
 import '../services/invoice_service.dart';
 import '../utils/constants.dart';
+import '../widgets/app_shell.dart';
 import '../widgets/responsive_scaffold.dart';
 
 enum _DiscountMode { fixed, percent }
@@ -52,7 +53,16 @@ class PosScreen extends StatefulWidget {
   _PosScreenState createState() => _PosScreenState();
 }
 
-class _PosScreenState extends State<PosScreen> {
+class _PosScreenState extends State<PosScreen>
+    with AppShellTabRefreshMixin<PosScreen> {
+  @override
+  String get shellTabRoute => '/add_sale';
+
+  @override
+  void onShellTabRefreshed() => _loadInitialData(
+    showFullLoader: false,
+    requestScannerFocus: false,
+  );
   final ProductRepository _productRepo = ProductRepository();
   final CompatibilityRepository _compatRepo = CompatibilityRepository();
   final SaleRepository _saleRepo = SaleRepository();

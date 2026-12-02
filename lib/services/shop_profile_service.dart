@@ -210,6 +210,7 @@ class ShopProfileService extends ChangeNotifier {
           width: size,
           height: size,
           fit: BoxFit.cover,
+          gaplessPlayback: true,
           errorBuilder: (context, error, stackTrace) =>
               _buildInitialsFallback(size, borderRadius, shadow: shadow),
         ),
@@ -228,11 +229,7 @@ class ShopProfileService extends ChangeNotifier {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xFF6366F1), Color(0xFF4F46E5)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        color: AppColors.primary,
         borderRadius: BorderRadius.circular(borderRadius),
         boxShadow: shadow != null ? [shadow] : null,
       ),

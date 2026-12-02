@@ -16,6 +16,7 @@ import '../models/sale_model.dart';
 import '../services/invoice_service.dart';
 import '../services/shop_profile_service.dart';
 import '../utils/constants.dart';
+import '../widgets/app_shell.dart';
 import '../widgets/dashboard/common/erp_empty_state.dart';
 import '../widgets/responsive_scaffold.dart';
 
@@ -52,7 +53,13 @@ class ReportsScreen extends StatefulWidget {
   State<ReportsScreen> createState() => _ReportsScreenState();
 }
 
-class _ReportsScreenState extends State<ReportsScreen> {
+class _ReportsScreenState extends State<ReportsScreen>
+    with AppShellTabRefreshMixin<ReportsScreen> {
+  @override
+  String get shellTabRoute => '/reports';
+
+  @override
+  void onShellTabRefreshed() => _loadReports(showFullLoader: false);
   static final DateFormat _dateFmt = DateFormat('dd MMM yyyy');
   static final DateFormat _timeFmt = DateFormat('hh:mm a');
   static final DateFormat _shortDayFmt = DateFormat('dd MMM');
@@ -742,7 +749,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         style: pw.TextStyle(
                           fontSize: 18,
                           fontWeight: pw.FontWeight.bold,
-                          color: PdfColor.fromHex('#0B192C'),
+                          color: PdfColor.fromHex('#0B1728'),
                         ),
                       ),
                       pw.Text(
@@ -769,7 +776,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         style: pw.TextStyle(
                           fontSize: 12,
                           fontWeight: pw.FontWeight.bold,
-                          color: PdfColor.fromHex('#0D9488'),
+                          color: PdfColor.fromHex('#2563EB'),
                         ),
                       ),
                       pw.Text(
@@ -800,7 +807,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 style: pw.TextStyle(
                   fontSize: 11,
                   fontWeight: pw.FontWeight.bold,
-                  color: PdfColor.fromHex('#0B192C'),
+                  color: PdfColor.fromHex('#0B1728'),
                 ),
               ),
               pw.SizedBox(height: 8),
@@ -809,7 +816,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 children: [
                   pw.TableRow(
                     decoration: pw.BoxDecoration(
-                      color: PdfColor.fromHex('#0B192C'),
+                      color: PdfColor.fromHex('#0B1728'),
                     ),
                     children: [
                       pw.Padding(
@@ -891,7 +898,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 style: pw.TextStyle(
                   fontSize: 11,
                   fontWeight: pw.FontWeight.bold,
-                  color: PdfColor.fromHex('#0B192C'),
+                  color: PdfColor.fromHex('#0B1728'),
                 ),
               ),
               pw.SizedBox(height: 8),
@@ -1054,7 +1061,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             style: pw.TextStyle(
               fontSize: 8.5,
               fontWeight: isBold ? pw.FontWeight.bold : pw.FontWeight.normal,
-              color: isBold ? PdfColor.fromHex('#0D9488') : null,
+              color: isBold ? PdfColor.fromHex('#2563EB') : null,
             ),
           ),
         ),

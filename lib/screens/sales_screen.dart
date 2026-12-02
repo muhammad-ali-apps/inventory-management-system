@@ -8,6 +8,7 @@ import '../models/sale_model.dart';
 import '../models/sale_return_model.dart';
 import '../services/invoice_service.dart';
 import '../utils/constants.dart';
+import '../widgets/app_shell.dart';
 import '../widgets/dashboard/common/erp_empty_state.dart';
 import '../widgets/responsive_scaffold.dart';
 
@@ -20,7 +21,13 @@ class SalesScreen extends StatefulWidget {
   _SalesScreenState createState() => _SalesScreenState();
 }
 
-class _SalesScreenState extends State<SalesScreen> {
+class _SalesScreenState extends State<SalesScreen>
+    with AppShellTabRefreshMixin<SalesScreen> {
+  @override
+  String get shellTabRoute => '/sales';
+
+  @override
+  void onShellTabRefreshed() => _loadData(showFullLoader: false);
   final SaleRepository _saleRepo = SaleRepository();
   final InvoiceService _invoiceService = InvoiceService();
   final TextEditingController _searchController = TextEditingController();

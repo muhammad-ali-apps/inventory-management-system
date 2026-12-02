@@ -1,23 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:inventory/screens/in_stocks_screen.dart';
-import 'package:inventory/screens/investment_screen.dart';
-import 'package:inventory/screens/low_stocks_screen.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'core/theme/app_theme.dart';
-import 'screens/business_profile_screen.dart';
-import 'screens/dashboard_screen.dart';
-import 'screens/products_screen.dart';
-import 'screens/add_product_screen.dart';
-// import 'screens/investments_screen.dart';
 import 'screens/add_investment_screen.dart';
-import 'screens/reports_screen.dart';
-import 'screens/sales_screen.dart';
-import 'screens/add_sale_screen.dart';
-import 'screens/purchases_screen.dart';
-import 'screens/customers_screen.dart';
-import 'screens/pos_screen.dart';
+import 'screens/add_product_screen.dart';
+import 'screens/business_profile_screen.dart';
 import 'database/database_helper.dart';
 import 'services/shop_profile_service.dart';
+import 'widgets/app_shell.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -48,60 +37,41 @@ class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
   Route<dynamic> _buildRoute(RouteSettings settings) {
+    final name = settings.name ?? '/';
     Widget page;
-    switch (settings.name) {
-      case '/':
-        page = DashboardScreen();
-        break;
-      case '/setup_profile':
-        page = const BusinessProfileScreen();
-        break;
-      case '/products':
-        page = ProductsScreen();
-        break;
-      case '/add_product':
-        page = AddProductScreen();
-        break;
-      case '/investments':
-        page = InvestmentsScreen();
-        break;
-      case '/add_investment':
-        page = AddInvestmentScreen();
-        break;
-      case '/reports':
-        page = ReportsScreen();
-        break;
-      case '/sales':
-        page = SalesScreen();
-        break;
-      case '/add_sale':
-        page = AddSaleScreen();
-        break;
-      case '/pos':
-        page = PosScreen();
-        break;
-      case '/purchases':
-        page = PurchasesScreen();
-        break;
-      case '/customers':
-        page = CustomersScreen();
-        break;
-      case '/low_stocks':
-        page = LowStocksScreen();
-        break;
-      case '/in_stocks':
-        page = InStocksScreen();
-        break;
-      default:
-        page = DashboardScreen();
-        break;
+    if (AppShell.isTabRoute(name)) {
+      page = AppShell(initialRoute: name);
+    } else {
+      switch (name) {
+        case '/setup_profile':
+          page = const BusinessProfileScreen();
+          break;
+        case '/add_product':
+          page = AddProductScreen();
+          break;
+        case '/add_investment':
+          page = AddInvestmentScreen();
+          break;
+        default:
+          page = const AppShell();
+          break;
+      }
     }
 
     return PageRouteBuilder<dynamic>(
       settings: settings,
       pageBuilder: (context, animation, secondaryAnimation) => page,
-      transitionDuration: Duration.zero,
-      reverseTransitionDuration: Duration.zero,
+      transitionDuration: const Duration(milliseconds: 120),
+      reverseTransitionDuration: const Duration(milliseconds: 100),
+      transitionsBuilder: (context, animation, secondaryAnimation, child) {
+        return FadeTransition(
+          opacity: CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+          ),
+          child: child,
+        );
+      },
     );
   }
 
@@ -115,12 +85,11 @@ class MyApp extends StatelessWidget {
         return MaterialApp(
           title: '${profile.shopName} Inventory',
           theme: AppTheme.lightTheme,
-          initialRoute: '/',
+          home: const AppShell(),
           onGenerateRoute: _buildRoute,
           debugShowCheckedModeBanner: false,
-          onUnknownRoute: (settings) => _buildRoute(
-            const RouteSettings(name: '/'),
-          ),
+          onUnknownRoute: (settings) =>
+              _buildRoute(const RouteSettings(name: '/')),
         );
       },
     );

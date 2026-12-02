@@ -300,7 +300,7 @@ class _SalesPurchaseChartState extends State<SalesPurchaseChart> {
                     DashboardFormatters.currency(bucket.netCashFlow),
                     style: TextStyle(
                       color: bucket.netCashFlow >= 0
-                          ? const Color(0xFF5EEAD4)
+                          ? AppColors.accent
                           : const Color(0xFFFDA4AF),
                       fontSize: 11,
                       fontWeight: FontWeight.w700,

@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import '../../models/dashboard_models.dart';
 import '../../services/shop_profile_service.dart';
 import '../../utils/constants.dart';
+import '../app_shell.dart';
 
 /// Minimal desktop application header for the Dashboard:
 /// Left: Drawer toggle (narrow screens) + Page title & date.
@@ -62,7 +63,14 @@ class DashboardHeader extends StatelessWidget {
                     color: AppColors.textPrimary,
                   ),
                   tooltip: 'Open Navigation',
-                  onPressed: () => Scaffold.maybeOf(context)?.openDrawer(),
+                  onPressed: () {
+                    final shell = AppShellScope.readOf(context);
+                    if (shell != null) {
+                      shell.openDrawer();
+                    } else {
+                      Scaffold.maybeOf(context)?.openDrawer();
+                    }
+                  },
                 ),
                 const SizedBox(width: 4),
               ],

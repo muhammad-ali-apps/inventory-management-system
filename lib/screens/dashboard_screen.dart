@@ -16,6 +16,7 @@ import '../models/supplier_model.dart';
 import '../services/invoice_service.dart';
 import '../services/shop_profile_service.dart';
 import '../utils/constants.dart';
+import '../widgets/app_shell.dart';
 import '../widgets/dashboard/dashboard_chatbot.dart';
 import '../widgets/dashboard/dashboard_header.dart';
 import '../widgets/product_form_dialog.dart';
@@ -31,7 +32,13 @@ class DashboardScreen extends StatefulWidget {
   _DashboardScreenState createState() => _DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
+class _DashboardScreenState extends State<DashboardScreen>
+    with AppShellTabRefreshMixin<DashboardScreen> {
+  @override
+  String get shellTabRoute => '/';
+
+  @override
+  void onShellTabRefreshed() => _loadDashboardData(showFullLoader: false);
   final ProductRepository _productRepo = ProductRepository();
   final CompatibilityRepository _compatRepo = CompatibilityRepository();
   final SaleRepository _saleRepo = SaleRepository();
@@ -69,11 +76,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _loadDashboardData();
   }
 
-  Future<void> _loadDashboardData() async {
-    setState(() {
-      _isLoading = true;
+  Future<void> _loadDashboardData({bool showFullLoader = true}) async {
+    if (showFullLoader || _viewData == null) {
+      setState(() {
+        _isLoading = true;
+        _loadError = null;
+      });
+    } else {
       _loadError = null;
-    });
+    }
     try {
       final results = await Future.wait<dynamic>([
         _productRepo.getAllProducts(),
@@ -187,8 +198,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _navigateAndReload(String route) {
+    final shell = AppShellScope.readOf(context);
+    if (shell != null && AppShell.isTabRoute(route)) {
+      shell.selectRoute(route);
+      return;
+    }
     Navigator.pushNamed(context, route).then((_) {
-      if (mounted) _loadDashboardData();
+      if (mounted) _loadDashboardData(showFullLoader: false);
     });
   }
 

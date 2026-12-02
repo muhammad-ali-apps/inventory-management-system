@@ -10,6 +10,7 @@ import '../models/product_model.dart';
 import '../models/purchase_model.dart';
 import '../models/supplier_model.dart';
 import '../utils/constants.dart';
+import '../widgets/app_shell.dart';
 import '../widgets/dashboard/common/erp_empty_state.dart';
 import '../widgets/responsive_scaffold.dart';
 
@@ -21,7 +22,12 @@ class PurchasesScreen extends StatefulWidget {
 }
 
 class _PurchasesScreenState extends State<PurchasesScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, AppShellTabRefreshMixin<PurchasesScreen> {
+  @override
+  String get shellTabRoute => '/purchases';
+
+  @override
+  void onShellTabRefreshed() => _loadData(showFullLoader: false);
   static final DateFormat _dateFmt = DateFormat('dd MMM yyyy');
   static final List<TextInputFormatter> _intFormatters = [
     FilteringTextInputFormatter.digitsOnly,
@@ -303,7 +309,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                 Navigator.pop(ctx, resultSupplier);
               },
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.success,
+                backgroundColor: AppColors.primary,
                 foregroundColor: Colors.white,
               ),
               child: const Text('Save Supplier'),
@@ -491,7 +497,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                 _openPaySupplierDialog(supplier);
               },
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.success,
+                backgroundColor: AppColors.primary,
                 foregroundColor: Colors.white,
               ),
               icon: const Icon(Icons.payments_outlined, size: 15),
@@ -613,7 +619,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                 }
               },
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.success,
+                backgroundColor: AppColors.primary,
                 foregroundColor: Colors.white,
               ),
               child: const Text('Record Payment'),
@@ -1170,7 +1176,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                   );
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.success,
+                  backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white,
                 ),
                 icon: const Icon(Icons.check_rounded, size: 16),
@@ -1831,7 +1837,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                 icon: const Icon(Icons.add_rounded, size: 16),
                 label: const Text('New Purchase'),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.success,
+                  backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white,
                   elevation: 0,
                   padding: const EdgeInsets.symmetric(
@@ -2192,7 +2198,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                 icon: const Icon(Icons.person_add_alt_1_outlined, size: 16),
                 label: const Text('Add Supplier'),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.success,
+                  backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white,
                   elevation: 0,
                   padding: const EdgeInsets.symmetric(

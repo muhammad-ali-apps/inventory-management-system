@@ -55,8 +55,8 @@ class InvoiceService {
         ? sale.customerAddress!.trim()
         : 'N/A';
 
-    final primaryColor = PdfColor.fromHex('#4F46E5');
-    final darkNavy = PdfColor.fromHex('#0F172A');
+    final primaryColor = PdfColor.fromHex('#2563EB');
+    final darkNavy = PdfColor.fromHex('#0B1728');
     final slateGray = PdfColor.fromHex('#475569');
     final lightBg = PdfColor.fromHex('#F8FAFC');
     final borderColor = PdfColor.fromHex('#E2E8F0');

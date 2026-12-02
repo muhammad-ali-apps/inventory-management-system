@@ -3,6 +3,7 @@ import '../core/theme/app_theme.dart';
 import '../database/product_repository.dart';
 import '../models/product_model.dart';
 import '../utils/constants.dart';
+import '../widgets/app_shell.dart';
 import '../widgets/dashboard/common/erp_empty_state.dart';
 import '../widgets/product_form_dialog.dart';
 import '../widgets/responsive_scaffold.dart';
@@ -14,7 +15,13 @@ class LowStocksScreen extends StatefulWidget {
   State<LowStocksScreen> createState() => _LowStocksScreenState();
 }
 
-class _LowStocksScreenState extends State<LowStocksScreen> {
+class _LowStocksScreenState extends State<LowStocksScreen>
+    with AppShellTabRefreshMixin<LowStocksScreen> {
+  @override
+  String get shellTabRoute => '/low_stocks';
+
+  @override
+  void onShellTabRefreshed() => _loadLowStockProducts(showFullLoader: false);
   final ProductRepository _productRepo = ProductRepository();
 
   List<Product> _outOfStockProducts = [];
