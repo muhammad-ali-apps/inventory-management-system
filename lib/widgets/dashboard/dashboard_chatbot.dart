@@ -703,44 +703,81 @@ class _DashboardChatbotState extends State<DashboardChatbot>
                   Expanded(
                     child: _messages.isEmpty
                         ? Center(
-                            child: AnimatedBuilder(
-                              animation: _logoAnimController,
-                              builder: (context, child) {
-                                return Transform.translate(
-                                  offset: Offset(0, _logoFloatAnim.value),
-                                  child: Transform.scale(
-                                    scale: _logoScaleAnim.value,
-                                    child: child,
-                                  ),
-                                );
-                              },
-                              child: Stack(
-                                clipBehavior: Clip.none,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 24,
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Container(
-                                    width: 60,
-                                    height: 60,
-                                    decoration: BoxDecoration(
-                                      color: AppColors.secondary,
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: AppColors.primary
-                                            .withValues(alpha: 0.45),
-                                        width: 1.5,
-                                      ),
-                                    ),
-                                    child: const Center(
-                                      child: Icon(
-                                        Icons.smart_toy_rounded,
-                                        size: 30,
-                                        color: Colors.white,
-                                      ),
+                                  AnimatedBuilder(
+                                    animation: _logoAnimController,
+                                    builder: (context, child) {
+                                      return Transform.translate(
+                                        offset: Offset(
+                                          0,
+                                          _logoFloatAnim.value,
+                                        ),
+                                        child: Transform.scale(
+                                          scale: _logoScaleAnim.value,
+                                          child: child,
+                                        ),
+                                      );
+                                    },
+                                    child: Stack(
+                                      clipBehavior: Clip.none,
+                                      children: [
+                                        Container(
+                                          width: 60,
+                                          height: 60,
+                                          decoration: BoxDecoration(
+                                            color: AppColors.secondary,
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: AppColors.primary
+                                                  .withValues(alpha: 0.45),
+                                              width: 1.5,
+                                            ),
+                                          ),
+                                          child: const Center(
+                                            child: Icon(
+                                              Icons.smart_toy_rounded,
+                                              size: 30,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ),
+                                        Positioned(
+                                          right: -3,
+                                          bottom: -3,
+                                          child: _buildAnimatedOnlineDot(
+                                            dotSize: 12,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                  Positioned(
-                                    right: -3,
-                                    bottom: -3,
-                                    child: _buildAnimatedOnlineDot(dotSize: 12),
+                                  const SizedBox(height: 14),
+                                  const Text(
+                                    'Hey!',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.textPrimary,
+                                      letterSpacing: -0.2,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  const Text(
+                                    'Welcome to Business Assistant',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w500,
+                                      color: AppColors.textSecondary,
+                                      letterSpacing: -0.1,
+                                    ),
                                   ),
                                 ],
                               ),

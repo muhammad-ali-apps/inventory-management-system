@@ -865,7 +865,7 @@ class _PosScreenState extends State<PosScreen>
 
     final netTotal = _calculateNetTotal();
     if (_paymentMethod == 'Udhaar' && _selectedCustomer == null) {
-      return 'Select or add a customer to record an Udhaar sale.';
+      return 'Select or add a customer to record a Balance sale.';
     }
 
     if (_paymentMethod == 'Partial') {
@@ -873,7 +873,7 @@ class _PosScreenState extends State<PosScreen>
         return 'Select or add a customer for Partial payment tracking.';
       }
       if (_partialPaidAmount <= 0) {
-        return 'Enter a paid amount greater than 0, or switch to Udhaar.';
+        return 'Enter a paid amount greater than 0, or switch to Balance.';
       }
       if (_partialPaidAmount >= netTotal) {
         return 'Paid amount covers the full total. Use Cash or Bank instead.';
@@ -1379,46 +1379,91 @@ class _PosScreenState extends State<PosScreen>
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDialogState) {
+          InputDecoration buildFieldDecoration({
+            required String label,
+            required IconData icon,
+            String? errorText,
+          }) {
+            return InputDecoration(
+              labelText: label,
+              labelStyle: const TextStyle(
+                fontSize: 13,
+                color: AppColors.textSecondary,
+              ),
+              floatingLabelStyle: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.primary,
+              ),
+              prefixIcon: Icon(icon, size: 18, color: AppColors.textSecondary),
+              prefixIconConstraints: const BoxConstraints(
+                minWidth: 38,
+                minHeight: 38,
+              ),
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 11,
+              ),
+              errorText: errorText,
+            );
+          }
+
           return AlertDialog(
+            backgroundColor: AppColors.surface,
+            surfaceTintColor: Colors.transparent,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+              side: const BorderSide(color: AppColors.cardBorder),
             ),
+            titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 10),
+            contentPadding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+            actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
             title: const Text(
               'Add New Customer',
               style: AppTheme.cardTitleStyle,
             ),
             content: SizedBox(
-              width: 380,
+              width: 310,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   TextField(
                     controller: nameCtrl,
                     autofocus: true,
-                    style: const TextStyle(color: AppColors.textPrimary),
-                    decoration: InputDecoration(
-                      labelText: 'Customer Name *',
-                      prefixIcon: const Icon(Icons.person_outline_rounded),
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      color: AppColors.textPrimary,
+                    ),
+                    decoration: buildFieldDecoration(
+                      label: 'Customer Name *',
+                      icon: Icons.person_outline_rounded,
                       errorText: nameError,
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 11),
                   TextField(
                     controller: phoneCtrl,
-                    style: const TextStyle(color: AppColors.textPrimary),
-                    decoration: const InputDecoration(
-                      labelText: 'Phone / WhatsApp',
-                      prefixIcon: Icon(Icons.phone_outlined),
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      color: AppColors.textPrimary,
+                    ),
+                    decoration: buildFieldDecoration(
+                      label: 'Phone / WhatsApp',
+                      icon: Icons.phone_outlined,
                     ),
                     keyboardType: TextInputType.phone,
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 11),
                   TextField(
                     controller: addrCtrl,
-                    style: const TextStyle(color: AppColors.textPrimary),
-                    decoration: const InputDecoration(
-                      labelText: 'Address / Area',
-                      prefixIcon: Icon(Icons.location_on_outlined),
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      color: AppColors.textPrimary,
+                    ),
+                    decoration: buildFieldDecoration(
+                      label: 'Address / Area',
+                      icon: Icons.location_on_outlined,
                     ),
                   ),
                 ],
@@ -1462,7 +1507,9 @@ class _PosScreenState extends State<PosScreen>
                     _customers = allCust;
                     _selectedCustomer = selected;
                   });
-                  Navigator.pop(ctx);
+                  if (ctx.mounted) {
+                    Navigator.pop(ctx);
+                  }
                   _showToast('Customer "${customer.name}" added and selected.');
                 },
                 child: const Text('Save Customer'),
@@ -1471,6 +1518,138 @@ class _PosScreenState extends State<PosScreen>
           );
         },
       ),
+    );
+  }
+
+  void _showKeyboardShortcutsDialog() {
+    const shortcuts = <({String key, String label})>[
+      (key: 'F2', label: 'Focus barcode scanner'),
+      (key: 'F3', label: 'Search products'),
+      (key: 'F4', label: 'Select customer'),
+      (key: 'F8', label: 'Hold current sale'),
+      (key: 'F9', label: 'Complete sale'),
+    ];
+
+    showDialog<void>(
+      context: context,
+      barrierColor: AppColors.secondary.withValues(alpha: 0.35),
+      builder: (dialogCtx) {
+        return Dialog(
+          backgroundColor: AppColors.surface,
+          surfaceTintColor: Colors.transparent,
+          elevation: 8,
+          shadowColor: AppColors.secondary.withValues(alpha: 0.14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: const BorderSide(color: AppColors.cardBorder),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 340),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 12, 8, 10),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Keyboard Shortcuts',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                            letterSpacing: -0.1,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.of(dialogCtx).pop(),
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          size: 18,
+                          color: AppColors.textMuted,
+                        ),
+                        tooltip: 'Close',
+                        visualDensity: VisualDensity.compact,
+                        splashRadius: 16,
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, color: AppColors.cardBorder),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 8,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (int i = 0; i < shortcuts.length; i++) ...[
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  shortcuts[i].label,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Container(
+                                constraints: const BoxConstraints(minWidth: 34),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: AppColors.background,
+                                  borderRadius: BorderRadius.circular(5),
+                                  border: Border.all(
+                                    color: AppColors.borderStrong,
+                                  ),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: AppColors.cardBorder,
+                                      offset: Offset(0, 1.5),
+                                      blurRadius: 0,
+                                    ),
+                                  ],
+                                ),
+                                child: Text(
+                                  shortcuts[i].key,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.secondary,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (i < shortcuts.length - 1)
+                          const Divider(height: 1, color: AppColors.surfaceSubtle),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 4),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -1535,19 +1714,18 @@ class _PosScreenState extends State<PosScreen>
               ),
               const SizedBox(width: 8),
             ],
-            const Tooltip(
-              message:
-                  'Shortcuts: F2 Scan • F3 Search • F4 Customer • F8 Hold • F9 Complete Sale',
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 6),
-                child: Icon(
-                  Icons.keyboard_outlined,
-                  size: 18,
-                  color: AppColors.textSecondary,
-                ),
+            IconButton(
+              onPressed: _showKeyboardShortcutsDialog,
+              tooltip: 'Keyboard Shortcuts',
+              visualDensity: VisualDensity.compact,
+              splashRadius: 18,
+              icon: const Icon(
+                Icons.keyboard_outlined,
+                size: 19,
+                color: AppColors.textSecondary,
               ),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
           ],
           body: _isLoading
               ? const Center(
@@ -3238,7 +3416,7 @@ class _PosScreenState extends State<PosScreen>
                         ),
                       ),
                       child: Text(
-                        method,
+                        method == 'Udhaar' ? 'Balance' : method,
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: active
