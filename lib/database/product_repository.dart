@@ -1,6 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 import '../models/compatibility_models.dart';
 import '../models/product_model.dart';
+import 'compatibility_repository.dart';
 import 'database_helper.dart';
 
 class BarcodeLookupResult {
@@ -12,6 +13,51 @@ class BarcodeLookupResult {
 
 class ProductRepository {
   final DatabaseHelper dbHelper = DatabaseHelper();
+  final CompatibilityRepository _compatRepo = CompatibilityRepository();
+
+  /// Creates or updates [product] together with its [deviceModelIds] and
+  /// [variants] inside a single atomic SQLite transaction.
+  ///
+  /// Existing variant IDs are preserved in place; if any product,
+  /// compatibility, or variant operation fails, the entire transaction rolls
+  /// back cleanly.
+  Future<int> saveProductWithDetails({
+    required Product product,
+    required List<int> deviceModelIds,
+    required List<SellableProductVariant> variants,
+  }) async {
+    final Database db = await dbHelper.database;
+    return await db.transaction((txn) async {
+      final int productId;
+      if (product.id == null) {
+        productId = await txn.insert('products', product.toMap());
+      } else {
+        final updated = await txn.update(
+          'products',
+          product.toMap(),
+          where: 'id = ?',
+          whereArgs: [product.id],
+        );
+        if (updated != 1) {
+          throw StateError('Product id ${product.id} not found for update.');
+        }
+        productId = product.id!;
+      }
+
+      await _compatRepo.setProductCompatibility(
+        productId,
+        deviceModelIds,
+        executor: txn,
+      );
+      await _compatRepo.saveProductVariants(
+        productId,
+        variants,
+        executor: txn,
+      );
+
+      return productId;
+    });
+  }
 
   // Add product
   Future<int> addProduct(Product product) async {

@@ -108,6 +108,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
   List<SellableProductVariant> _sellableVariants = [];
 
   bool _isLoadingMeta = true;
+  bool _metaLoadFailed = false;
   bool _isSaving = false;
 
   @override
@@ -262,10 +263,16 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
           _activeDeviceBrandId = existingModels.first.brandId;
         }
         _sellableVariants = List.from(existingVariants);
+        _metaLoadFailed = false;
         _isLoadingMeta = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _isLoadingMeta = false);
+      if (mounted) {
+        setState(() {
+          _metaLoadFailed = true;
+          _isLoadingMeta = false;
+        });
+      }
     }
   }
 
@@ -1066,12 +1073,25 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
   }
 
   Future<void> _save() async {
+    if (_isSaving || _isLoadingMeta) return;
+    if (widget.product != null && _metaLoadFailed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Unable to save because existing product variants failed to load. Close and reopen to retry.',
+          ),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+      return;
+    }
+
     final hasCategory =
         _selectedCategory != null && _selectedCategory!.trim().isNotEmpty;
     if (!hasCategory) {
       setState(() => _categoryValidationError = true);
     }
-    final formValid = _formKey.currentState!.validate();
+    final formValid = _formKey.currentState?.validate() ?? false;
     if (!formValid || !hasCategory) return;
 
     setState(() => _isSaving = true);
@@ -1144,14 +1164,6 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
           )
           .toList();
 
-      int productId;
-      if (widget.product == null) {
-        productId = await _productRepo.addProduct(updatedProduct);
-      } else {
-        await _productRepo.updateProduct(updatedProduct);
-        productId = widget.product!.id!;
-      }
-
       final List<int> modelIdsToSave =
           (!_shouldShowDeviceCompatibility || _deviceType == 'universal')
           ? const []
@@ -1164,8 +1176,11 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                 )
                 .map((m) => m.id!)
                 .toList();
-      await _compatRepo.setProductCompatibility(productId, modelIdsToSave);
-      await _compatRepo.saveProductVariants(productId, _sellableVariants);
+      await _productRepo.saveProductWithDetails(
+        product: updatedProduct,
+        deviceModelIds: modelIdsToSave,
+        variants: _sellableVariants,
+      );
 
       widget.onSaved();
       if (mounted) {
@@ -1321,7 +1336,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                   ),
                   const SizedBox(width: 10),
                   ElevatedButton.icon(
-                    onPressed: _isSaving ? null : _save,
+                    onPressed: (_isSaving || _isLoadingMeta) ? null : _save,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primary,
                       foregroundColor: Colors.white,

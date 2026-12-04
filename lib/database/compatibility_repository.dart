@@ -350,17 +350,17 @@ class CompatibilityRepository {
 
   Future<void> setProductCompatibility(
     int productId,
-    List<int> deviceModelIds,
-  ) async {
-    final db = await _dbHelper.database;
-    await db.transaction((txn) async {
-      await txn.delete(
+    List<int> deviceModelIds, {
+    DatabaseExecutor? executor,
+  }) async {
+    Future<void> run(DatabaseExecutor exec) async {
+      await exec.delete(
         'product_compatibility',
         where: 'product_id = ?',
         whereArgs: [productId],
       );
       for (final modelId in deviceModelIds.toSet()) {
-        await txn.insert(
+        await exec.insert(
           'product_compatibility',
           {
             'product_id': productId,
@@ -369,7 +369,15 @@ class CompatibilityRepository {
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
       }
-    });
+    }
+
+    if (executor != null) {
+      await run(executor);
+      return;
+    }
+
+    final db = await _dbHelper.database;
+    await db.transaction((txn) => run(txn));
   }
 
   // ---------------------------------------------------------------------------
@@ -402,23 +410,87 @@ class CompatibilityRepository {
     return map;
   }
 
+  /// Saves [variants] for [productId] while preserving existing database IDs.
+  ///
+  /// Matching is performed strictly by persisted primary key (`id`), never by
+  /// list index:
+  /// - Variants with an existing `id` belonging to [productId] are updated in
+  ///   place so references in `sales.items_json` and held POS carts stay valid.
+  /// - Variants with `id == null` are inserted as new records.
+  /// - Existing variants omitted from [variants] are deleted.
   Future<void> saveProductVariants(
     int productId,
-    List<SellableProductVariant> variants,
-  ) async {
-    final db = await _dbHelper.database;
-    await db.transaction((txn) async {
-      await txn.delete(
+    List<SellableProductVariant> variants, {
+    DatabaseExecutor? executor,
+  }) async {
+    Future<void> run(DatabaseExecutor exec) async {
+      final existingRows = await exec.query(
         'product_variants',
+        columns: ['id'],
         where: 'product_id = ?',
         whereArgs: [productId],
       );
+      final existingIds = existingRows
+          .map((row) => (row['id'] as num?)?.toInt())
+          .whereType<int>()
+          .toSet();
+
+      final retainedIds = <int>{};
+      for (final v in variants) {
+        final variantId = v.id;
+        if (variantId != null) {
+          if (!existingIds.contains(variantId)) {
+            throw StateError(
+              'Variant id $variantId does not belong to product $productId.',
+            );
+          }
+          if (!retainedIds.add(variantId)) {
+            throw StateError(
+              'Duplicate variant id $variantId submitted for product $productId.',
+            );
+          }
+        }
+      }
+
+      // 1. Delete only variants intentionally removed by the user
+      final removedIds = existingIds.difference(retainedIds);
+      for (final removedId in removedIds) {
+        await exec.delete(
+          'product_variants',
+          where: 'id = ? AND product_id = ?',
+          whereArgs: [removedId, productId],
+        );
+      }
+
+      // 2. Update retained variants in place and insert only genuinely new ones
       for (final v in variants) {
         final data = v.toMap(overrideProductId: productId);
         data.remove('id');
-        await txn.insert('product_variants', data);
+        if (v.id != null) {
+          final updated = await exec.update(
+            'product_variants',
+            data,
+            where: 'id = ? AND product_id = ?',
+            whereArgs: [v.id, productId],
+          );
+          if (updated != 1) {
+            throw StateError(
+              'Failed to update variant id ${v.id} for product $productId.',
+            );
+          }
+        } else {
+          await exec.insert('product_variants', data);
+        }
       }
-    });
+    }
+
+    if (executor != null) {
+      await run(executor);
+      return;
+    }
+
+    final db = await _dbHelper.database;
+    await db.transaction((txn) => run(txn));
   }
 
   // ---------------------------------------------------------------------------
