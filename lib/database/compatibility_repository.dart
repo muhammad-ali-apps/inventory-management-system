@@ -478,10 +478,17 @@ class CompatibilityRepository {
     return seeded;
   }
 
-  Future<void> _writeStoredBrandList(List<String> brands) async {
+  Future<void> _writeStoredBrandList(
+    List<String> brands, {
+    DatabaseExecutor? executor,
+  }) async {
     final sorted = List<String>.from(brands)
       ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-    await _settingsRepo.setSetting(_keyManagedBrands, jsonEncode(sorted));
+    await _settingsRepo.setSetting(
+      _keyManagedBrands,
+      jsonEncode(sorted),
+      executor: executor,
+    );
   }
 
   /// Returns all saved product brands merged with any brand currently assigned
@@ -584,15 +591,17 @@ class CompatibilityRepository {
 
     final db = await _dbHelper.database;
     final nowIso = DateTime.now().toIso8601String();
-    await db.rawUpdate(
-      '''
-      UPDATE products
-      SET brand = ?, updated_at = ?
-      WHERE LOWER(TRIM(brand)) = LOWER(?)
-    ''',
-      [trimmedNew, nowIso, trimmedOld],
-    );
-    await _writeStoredBrandList(updatedList);
+    await db.transaction((txn) async {
+      await txn.rawUpdate(
+        '''
+        UPDATE products
+        SET brand = ?, updated_at = ?
+        WHERE LOWER(TRIM(brand)) = LOWER(?)
+      ''',
+        [trimmedNew, nowIso, trimmedOld],
+      );
+      await _writeStoredBrandList(updatedList, executor: txn);
+    });
     return 1;
   }
 
@@ -604,25 +613,27 @@ class CompatibilityRepository {
   }) async {
     final trimmed = brandName.trim();
     final target = reassignToBrand?.trim();
+    final current = await getManagedBrands();
+    current.removeWhere((b) => b.toLowerCase() == trimmed.toLowerCase());
+
     final db = await _dbHelper.database;
     final nowIso = DateTime.now().toIso8601String();
 
-    await db.rawUpdate(
-      '''
-      UPDATE products
-      SET brand = ?, updated_at = ?
-      WHERE LOWER(TRIM(brand)) = LOWER(?)
-    ''',
-      [
-        (target != null && target.isNotEmpty) ? target : null,
-        nowIso,
-        trimmed,
-      ],
-    );
-
-    final current = await getManagedBrands();
-    current.removeWhere((b) => b.toLowerCase() == trimmed.toLowerCase());
-    await _writeStoredBrandList(current);
+    await db.transaction((txn) async {
+      await txn.rawUpdate(
+        '''
+        UPDATE products
+        SET brand = ?, updated_at = ?
+        WHERE LOWER(TRIM(brand)) = LOWER(?)
+      ''',
+        [
+          (target != null && target.isNotEmpty) ? target : null,
+          nowIso,
+          trimmed,
+        ],
+      );
+      await _writeStoredBrandList(current, executor: txn);
+    });
   }
 }
 

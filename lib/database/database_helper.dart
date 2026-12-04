@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -6,40 +7,124 @@ class DatabaseHelper {
 
   factory DatabaseHelper() => _instance;
 
+  /// Current SQLite schema version:
+  /// - v6: Accessories categories, device compatibility & sellable variants
+  /// - v7: Foreign keys enabled per connection, safe PRAGMA-checked migrations,
+  ///       missing FK declarations for new installs, and performance indexes
+  static const int schemaVersion = 7;
+
   static Database? _database;
+  static Future<Database>? _initializingFuture;
+  static String? _databasePathOverride;
 
   DatabaseHelper._internal() {
-    // Initialize database factory for Windows
+    // Initialize FFI factory for Windows desktop SQLite
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
   }
 
+  /// Configures an isolated database path (e.g., [inMemoryDatabasePath] or a
+  /// temporary file) for automated tests without touching the user database.
+  @visibleForTesting
+  static Future<void> configureForTesting({String? databasePath}) async {
+    await closeAndResetForTesting();
+    _databasePathOverride = databasePath;
+  }
+
+  /// Closes the active database connection and clears cached singleton state.
+  @visibleForTesting
+  static Future<void> closeAndResetForTesting() async {
+    final inFlight = _initializingFuture;
+    if (inFlight != null) {
+      try {
+        final db = await inFlight;
+        if (db.isOpen) {
+          await db.close();
+        }
+      } catch (_) {}
+    }
+    final existing = _database;
+    if (existing != null && existing.isOpen) {
+      await existing.close();
+    }
+    _database = null;
+    _initializingFuture = null;
+    _databasePathOverride = null;
+  }
+
   Future<Database> get database async {
-    if (_database != null) return _database!;
-    _database = await _initDatabase();
-    return _database!;
+    final existing = _database;
+    if (existing != null && existing.isOpen) {
+      return existing;
+    }
+
+    final inFlight = _initializingFuture;
+    if (inFlight != null) {
+      return inFlight;
+    }
+
+    final future = _initDatabase();
+    _initializingFuture = future;
+    try {
+      final db = await future;
+      _database = db;
+      return db;
+    } finally {
+      if (identical(_initializingFuture, future)) {
+        _initializingFuture = null;
+      }
+    }
   }
 
   Future<Database> _initDatabase() async {
-    final dbPath = await databaseFactory.getDatabasesPath();
-    final path = join(dbPath, 'inventory.db');
+    final String path;
+    final bool isInMemory = _databasePathOverride == inMemoryDatabasePath;
+    if (_databasePathOverride != null) {
+      path = _databasePathOverride!;
+    } else {
+      final dbPath = await databaseFactory.getDatabasesPath();
+      path = join(dbPath, 'inventory.db');
+    }
 
     final db = await databaseFactory.openDatabase(
       path,
       options: OpenDatabaseOptions(
-        version: 6, // v6: Accessories categories, device compatibility & sellable variants
-        onCreate: _createTables,
+        version: schemaVersion,
+        singleInstance: !isInMemory,
+        onConfigure: (db) async {
+          await db.execute('PRAGMA foreign_keys = ON');
+        },
+        onCreate: _onCreate,
         onUpgrade: _upgradeDatabase,
       ),
     );
 
-    // Ensure all tables, columns, and reference master lists exist safely
-    await _ensureAllTablesAndColumns(db);
-
     return db;
   }
 
-  Future<void> _createTables(Database db, int version) async {
+  Future<void> _onCreate(Database db, int version) async {
+    await _createTables(db, version);
+    await _createIndexes(db);
+    await _seedDefaultReferenceData(db);
+  }
+
+  /// Returns whether SQLite foreign key enforcement is active on the current
+  /// database connection.
+  Future<bool> isForeignKeysEnabled() async {
+    final db = await database;
+    final rows = await db.rawQuery('PRAGMA foreign_keys');
+    if (rows.isEmpty) return false;
+    final val = rows.first.values.first;
+    return (val as num?)?.toInt() == 1;
+  }
+
+  /// Runs a read-only `PRAGMA foreign_key_check` and returns any violations.
+  Future<List<Map<String, Object?>>> runForeignKeyCheck() async {
+    final db = await database;
+    return await db.rawQuery('PRAGMA foreign_key_check');
+  }
+
+  Future<void> _createTables(DatabaseExecutor db, int version) async {
     // Products Table
     await db.execute('''
       CREATE TABLE IF NOT EXISTS products(
@@ -129,6 +214,20 @@ class DatabaseHelper {
       )
     ''');
 
+    // Customers Table
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS customers(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        phone TEXT,
+        email TEXT,
+        address TEXT,
+        outstanding_balance REAL DEFAULT 0,
+        total_spent REAL DEFAULT 0,
+        created_at TEXT
+      )
+    ''');
+
     // Sales Table
     await db.execute('''
       CREATE TABLE IF NOT EXISTS sales(
@@ -155,7 +254,8 @@ class DatabaseHelper {
         customer_address TEXT,
         items_json TEXT,
         is_returned INTEGER DEFAULT 0,
-        FOREIGN KEY (product_id) REFERENCES products(id)
+        FOREIGN KEY (product_id) REFERENCES products(id),
+        FOREIGN KEY (customer_id) REFERENCES customers(id)
       )
     ''');
 
@@ -170,20 +270,6 @@ class DatabaseHelper {
         date TEXT NOT NULL,
         notes TEXT,
         FOREIGN KEY (product_id) REFERENCES products(id)
-      )
-    ''');
-
-    // Customers Table
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS customers(
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        phone TEXT,
-        email TEXT,
-        address TEXT,
-        outstanding_balance REAL DEFAULT 0,
-        total_spent REAL DEFAULT 0,
-        created_at TEXT
       )
     ''');
 
@@ -244,7 +330,9 @@ class DatabaseHelper {
         total_amount REAL NOT NULL,
         return_date TEXT NOT NULL,
         reason TEXT,
-        items_json TEXT
+        items_json TEXT,
+        FOREIGN KEY (purchase_id) REFERENCES purchases(id),
+        FOREIGN KEY (supplier_id) REFERENCES suppliers(id)
       )
     ''');
 
@@ -258,7 +346,8 @@ class DatabaseHelper {
         total_refund REAL NOT NULL,
         return_date TEXT NOT NULL,
         reason TEXT,
-        items_json TEXT
+        items_json TEXT,
+        FOREIGN KEY (sale_id) REFERENCES sales(id)
       )
     ''');
 
@@ -270,59 +359,160 @@ class DatabaseHelper {
       )
     ''');
 
-    print("✅ All tables created successfully for Version: $version");
+    debugPrint('Database tables verified/created for schema version $version');
   }
 
-  Future<void> _upgradeDatabase(Database db, int oldVersion, int newVersion) async {
-    print("🔄 Upgrading database from version $oldVersion to $newVersion");
-    await _ensureAllTablesAndColumns(db);
-  }
-
-  Future<void> _ensureAllTablesAndColumns(Database db) async {
-    // 1. Ensure all tables exist
-    await _createTables(db, 6);
-
-    // 2. Safely add missing columns to products table
-    final productColumns = [
-      'ALTER TABLE products ADD COLUMN sku TEXT',
-      'ALTER TABLE products ADD COLUMN brand TEXT',
-      'ALTER TABLE products ADD COLUMN unit TEXT DEFAULT "Pcs"',
-      'ALTER TABLE products ADD COLUMN image_path TEXT',
-      'ALTER TABLE products ADD COLUMN variants_json TEXT',
-      'ALTER TABLE products ADD COLUMN device_type TEXT DEFAULT "universal"',
-      'ALTER TABLE products ADD COLUMN specifications_json TEXT',
+  /// Creates non-destructive indexes for frequently queried foreign keys,
+  /// search fields, and date-range reporting columns.
+  Future<void> _createIndexes(DatabaseExecutor db) async {
+    const indexStatements = <String>[
+      // Products & Variants lookups (barcode scanning, SKU, filtering)
+      'CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode)',
+      'CREATE INDEX IF NOT EXISTS idx_products_sku ON products(sku)',
+      'CREATE INDEX IF NOT EXISTS idx_products_category ON products(category)',
+      'CREATE INDEX IF NOT EXISTS idx_products_brand ON products(brand)',
+      'CREATE INDEX IF NOT EXISTS idx_product_variants_product_id ON product_variants(product_id)',
+      'CREATE INDEX IF NOT EXISTS idx_product_variants_barcode ON product_variants(barcode)',
+      'CREATE INDEX IF NOT EXISTS idx_product_variants_sku ON product_variants(sku)',
+      // Compatibility lookups
+      'CREATE INDEX IF NOT EXISTS idx_device_models_brand_id ON device_models(brand_id)',
+      'CREATE INDEX IF NOT EXISTS idx_product_compatibility_model_id ON product_compatibility(device_model_id)',
+      // Sales & Returns reporting / filtering
+      'CREATE INDEX IF NOT EXISTS idx_sales_sale_date ON sales(sale_date)',
+      'CREATE INDEX IF NOT EXISTS idx_sales_customer_id ON sales(customer_id)',
+      'CREATE INDEX IF NOT EXISTS idx_sales_product_id ON sales(product_id)',
+      'CREATE INDEX IF NOT EXISTS idx_sales_invoice_no ON sales(invoice_no)',
+      'CREATE INDEX IF NOT EXISTS idx_sales_is_returned ON sales(is_returned)',
+      'CREATE INDEX IF NOT EXISTS idx_sale_returns_sale_id ON sale_returns(sale_id)',
+      'CREATE INDEX IF NOT EXISTS idx_sale_returns_return_date ON sale_returns(return_date)',
+      // Customer payments
+      'CREATE INDEX IF NOT EXISTS idx_customer_payments_customer_id ON customer_payments(customer_id)',
+      'CREATE INDEX IF NOT EXISTS idx_customer_payments_date ON customer_payments(payment_date)',
+      // Purchases & Purchase Returns
+      'CREATE INDEX IF NOT EXISTS idx_purchases_supplier_id ON purchases(supplier_id)',
+      'CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(purchase_date)',
+      'CREATE INDEX IF NOT EXISTS idx_purchase_returns_purchase_id ON purchase_returns(purchase_id)',
+      'CREATE INDEX IF NOT EXISTS idx_purchase_returns_supplier_id ON purchase_returns(supplier_id)',
+      'CREATE INDEX IF NOT EXISTS idx_purchase_returns_date ON purchase_returns(return_date)',
+      // Investments & Operating Expenses
+      'CREATE INDEX IF NOT EXISTS idx_investments_date ON investments(date)',
+      'CREATE INDEX IF NOT EXISTS idx_investments_type ON investments(type)',
+      'CREATE INDEX IF NOT EXISTS idx_investments_product_id ON investments(product_id)',
     ];
-    for (var sql in productColumns) {
-      try {
-        await db.execute(sql);
-      } catch (_) {}
+
+    for (final sql in indexStatements) {
+      await db.execute(sql);
+    }
+  }
+
+  /// Returns the existing lowercase column names for [tableName] using
+  /// `PRAGMA table_info`, avoiding blind `ALTER TABLE` error swallowing.
+  Future<Set<String>> _getTableColumns(
+    DatabaseExecutor db,
+    String tableName,
+  ) async {
+    final rows = await db.rawQuery('PRAGMA table_info("$tableName")');
+    return rows
+        .map((r) => (r['name'] ?? '').toString().toLowerCase())
+        .where((name) => name.isNotEmpty)
+        .toSet();
+  }
+
+  /// Safely adds [columnName] with [columnDefinition] to [tableName] only if
+  /// it does not already exist in `PRAGMA table_info`.
+  Future<void> _addColumnIfMissing(
+    DatabaseExecutor db, {
+    required String tableName,
+    required Set<String> existingColumns,
+    required String columnName,
+    required String columnDefinition,
+  }) async {
+    if (existingColumns.contains(columnName.toLowerCase())) return;
+    await db.execute(
+      'ALTER TABLE "$tableName" ADD COLUMN "$columnName" $columnDefinition',
+    );
+    existingColumns.add(columnName.toLowerCase());
+  }
+
+  /// Incremental, non-destructive migration path.
+  /// Preserves all existing user data and never rebuilds or alters existing
+  /// financial rows.
+  Future<void> _upgradeDatabase(
+    Database db,
+    int oldVersion,
+    int newVersion,
+  ) async {
+    debugPrint('Upgrading database from version $oldVersion to $newVersion');
+
+    // Incremental, idempotent migration for databases older than v7:
+    // - Runs PRAGMA-checked table & column verification once (also repairs any
+    //   legacy v6 DB where earlier double-quoted DEFAULT ALTERs silently failed)
+    // - Adds all 26 non-destructive performance/FK indexes
+    // - Seeds default reference data only if reference tables are empty
+    // Note: Existing v6 tables are NOT rebuilt to avoid any risk to existing
+    // user data. New installs receive full FK definitions in _createTables.
+    if (oldVersion < 7) {
+      await _ensureLegacyV6Schema(db);
+      await _createIndexes(db);
+      await _seedDefaultReferenceData(db);
+    }
+  }
+
+  Future<void> _ensureLegacyV6Schema(DatabaseExecutor db) async {
+    // 1. Ensure all required tables exist (non-destructive IF NOT EXISTS)
+    await _createTables(db, schemaVersion);
+
+    // 2. Safely add any missing columns to products using PRAGMA table_info
+    final productCols = await _getTableColumns(db, 'products');
+    const expectedProductCols = <String, String>{
+      'sku': 'TEXT',
+      'brand': 'TEXT',
+      'unit': "TEXT DEFAULT 'Pcs'",
+      'image_path': 'TEXT',
+      'variants_json': 'TEXT',
+      'device_type': "TEXT DEFAULT 'universal'",
+      'specifications_json': 'TEXT',
+    };
+    for (final entry in expectedProductCols.entries) {
+      await _addColumnIfMissing(
+        db,
+        tableName: 'products',
+        existingColumns: productCols,
+        columnName: entry.key,
+        columnDefinition: entry.value,
+      );
     }
 
-    // 3. Safely add missing columns to sales table
-    final salesColumns = [
-      'ALTER TABLE sales ADD COLUMN invoice_no TEXT',
-      'ALTER TABLE sales ADD COLUMN customer_id INTEGER',
-      'ALTER TABLE sales ADD COLUMN subtotal REAL DEFAULT 0',
-      'ALTER TABLE sales ADD COLUMN discount REAL DEFAULT 0',
-      'ALTER TABLE sales ADD COLUMN tax REAL DEFAULT 0',
-      'ALTER TABLE sales ADD COLUMN paid_amount REAL DEFAULT 0',
-      'ALTER TABLE sales ADD COLUMN due_amount REAL DEFAULT 0',
-      'ALTER TABLE sales ADD COLUMN payment_method TEXT DEFAULT "Cash"',
-      'ALTER TABLE sales ADD COLUMN payment_status TEXT DEFAULT "Paid"',
-      'ALTER TABLE sales ADD COLUMN items_json TEXT',
-      'ALTER TABLE sales ADD COLUMN is_returned INTEGER DEFAULT 0',
-    ];
-    for (var sql in salesColumns) {
-      try {
-        await db.execute(sql);
-      } catch (_) {}
+    // 3. Safely add any missing columns to sales using PRAGMA table_info
+    final salesCols = await _getTableColumns(db, 'sales');
+    const expectedSalesCols = <String, String>{
+      'invoice_no': 'TEXT',
+      'customer_id': 'INTEGER',
+      'buying_price': 'REAL DEFAULT 0',
+      'subtotal': 'REAL DEFAULT 0',
+      'discount': 'REAL DEFAULT 0',
+      'tax': 'REAL DEFAULT 0',
+      'paid_amount': 'REAL DEFAULT 0',
+      'due_amount': 'REAL DEFAULT 0',
+      'payment_method': "TEXT DEFAULT 'Cash'",
+      'payment_status': "TEXT DEFAULT 'Paid'",
+      'customer_phone': 'TEXT',
+      'customer_address': 'TEXT',
+      'items_json': 'TEXT',
+      'is_returned': 'INTEGER DEFAULT 0',
+    };
+    for (final entry in expectedSalesCols.entries) {
+      await _addColumnIfMissing(
+        db,
+        tableName: 'sales',
+        existingColumns: salesCols,
+        columnName: entry.key,
+        columnDefinition: entry.value,
+      );
     }
-
-    // 4. Seed default accessory categories & compatibility reference lists once if empty
-    await _seedDefaultReferenceData(db);
   }
 
-  Future<void> _seedDefaultReferenceData(Database db) async {
+  Future<void> _seedDefaultReferenceData(DatabaseExecutor db) async {
     final nowIso = DateTime.now().toIso8601String();
 
     // Seed accessory categories only if table is empty
@@ -522,7 +712,7 @@ class DatabaseHelper {
 
   /// Clears all user and transactional data across every table in SQLite,
   /// resets auto-increment counters, and re-seeds default reference categories
-  /// and compatibility lists so the app remains immediately usable.
+  /// and compatibility lists atomically in a single transaction.
   Future<void> resetAllData() async {
     final db = await database;
     const tablesToClear = [
@@ -550,8 +740,7 @@ class DatabaseHelper {
       try {
         await txn.delete('sqlite_sequence');
       } catch (_) {}
+      await _seedDefaultReferenceData(txn);
     });
-
-    await _seedDefaultReferenceData(db);
   }
 }

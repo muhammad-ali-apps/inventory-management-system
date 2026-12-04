@@ -64,8 +64,13 @@ class CustomerRepository {
   }
 
   // Adjust customer balance and total spent
-  Future<void> adjustCustomerBalance(int customerId, double balanceDelta, double spentDelta) async {
-    Database db = await dbHelper.database;
+  Future<void> adjustCustomerBalance(
+    int customerId,
+    double balanceDelta,
+    double spentDelta, {
+    DatabaseExecutor? executor,
+  }) async {
+    final DatabaseExecutor db = executor ?? await dbHelper.database;
     await db.rawUpdate('''
       UPDATE customers 
       SET outstanding_balance = MAX(0, outstanding_balance + ?),
@@ -74,20 +79,22 @@ class CustomerRepository {
     ''', [balanceDelta, spentDelta, customerId]);
   }
 
-  // Record customer payment (Khata Vasooli)
+  // Record customer payment (Khata Vasooli) atomically
   Future<int> recordPayment(CustomerPayment payment) async {
-    Database db = await dbHelper.database;
-    // 1. Insert payment record
-    final id = await db.insert('customer_payments', payment.toMap());
+    final Database db = await dbHelper.database;
+    return await db.transaction((txn) async {
+      // 1. Insert payment record
+      final id = await txn.insert('customer_payments', payment.toMap());
 
-    // 2. Reduce customer's outstanding balance
-    await db.rawUpdate('''
-      UPDATE customers 
-      SET outstanding_balance = MAX(0, outstanding_balance - ?)
-      WHERE id = ?
-    ''', [payment.amount, payment.customerId]);
+      // 2. Reduce customer's outstanding balance
+      await txn.rawUpdate('''
+        UPDATE customers
+        SET outstanding_balance = MAX(0, outstanding_balance - ?)
+        WHERE id = ?
+      ''', [payment.amount, payment.customerId]);
 
-    return id;
+      return id;
+    });
   }
 
   // Get payment history for customer

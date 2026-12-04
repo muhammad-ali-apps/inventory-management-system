@@ -9,93 +9,115 @@ class SaleRepository {
   final DatabaseHelper dbHelper = DatabaseHelper();
   final CustomerRepository _customerRepo = CustomerRepository();
 
-  // Add sale (single or POS multi-item)
+  // Add sale (single or POS multi-item) atomically
   Future<int> addSale(Sale sale) async {
-    Database db = await dbHelper.database;
-    final id = await db.insert('sales', sale.toMap());
-
-    // If customer selected and there is due amount or sale made
-    if (sale.customerId != null) {
-      await _customerRepo.adjustCustomerBalance(
-        sale.customerId!,
-        sale.dueAmount,
-        sale.totalAmount,
-      );
-    }
-
-    // Deduct stock for all cart items (including exact variant stock when present)
+    final Database db = await dbHelper.database;
     final items = sale.cartItems;
     final nowIso = DateTime.now().toIso8601String();
-    if (items.isNotEmpty) {
-      for (final item in items) {
+
+    return await db.transaction((txn) async {
+      final id = await txn.insert('sales', sale.toMap());
+
+      // If customer selected and there is due amount or sale made
+      if (sale.customerId != null) {
+        await _customerRepo.adjustCustomerBalance(
+          sale.customerId!,
+          sale.dueAmount,
+          sale.totalAmount,
+          executor: txn,
+        );
+      }
+
+      // Deduct stock for all cart items (including exact variant stock when present)
+      if (items.isNotEmpty) {
+        for (final item in items) {
+          if (item.variantId != null) {
+            await txn.rawUpdate(
+              '''
+              UPDATE product_variants
+              SET stock_quantity = MAX(0, stock_quantity - ?)
+              WHERE id = ?
+            ''',
+              [item.quantity, item.variantId],
+            );
+          }
+          await txn.rawUpdate(
+            '''
+            UPDATE products
+            SET current_quantity = MAX(0, current_quantity - ?),
+                updated_at = ?
+            WHERE id = ?
+          ''',
+            [item.quantity, nowIso, item.productId],
+          );
+        }
+      }
+
+      return id;
+    });
+  }
+
+  // Record Sale Return & Refund atomically
+  Future<int> addSaleReturn(
+    SaleReturn ret,
+    List<CartItem> itemsToRestock, {
+    double? customerBalanceDeduct,
+  }) async {
+    final Database db = await dbHelper.database;
+    final nowIso = DateTime.now().toIso8601String();
+
+    return await db.transaction((txn) async {
+      final id = await txn.insert('sale_returns', ret.toMap());
+
+      // 1. Mark sale as returned / partial
+      await txn.rawUpdate('UPDATE sales SET is_returned = 1 WHERE id = ?', [
+        ret.saleId,
+      ]);
+
+      // 2. Restock products and exact variants back into inventory
+      for (final item in itemsToRestock) {
         if (item.variantId != null) {
-          await db.rawUpdate(
+          await txn.rawUpdate(
             '''
             UPDATE product_variants
-            SET stock_quantity = MAX(0, stock_quantity - ?)
+            SET stock_quantity = stock_quantity + ?
             WHERE id = ?
           ''',
             [item.quantity, item.variantId],
           );
         }
-        await db.rawUpdate(
+        await txn.rawUpdate(
           '''
           UPDATE products 
-          SET current_quantity = MAX(0, current_quantity - ?),
+          SET current_quantity = current_quantity + ?,
               updated_at = ?
           WHERE id = ?
         ''',
           [item.quantity, nowIso, item.productId],
         );
       }
-    }
 
-    return id;
-  }
-
-  // Record Sale Return & Refund
-  Future<int> addSaleReturn(SaleReturn ret, List<CartItem> itemsToRestock, {double? customerBalanceDeduct}) async {
-    Database db = await dbHelper.database;
-    final id = await db.insert('sale_returns', ret.toMap());
-
-    // 1. Mark sale as returned / partial
-    await db.rawUpdate('UPDATE sales SET is_returned = 1 WHERE id = ?', [ret.saleId]);
-
-    // 2. Restock products and exact variants back into inventory
-    final nowIso = DateTime.now().toIso8601String();
-    for (final item in itemsToRestock) {
-      if (item.variantId != null) {
-        await db.rawUpdate(
-          '''
-          UPDATE product_variants
-          SET stock_quantity = stock_quantity + ?
-          WHERE id = ?
-        ''',
-          [item.quantity, item.variantId],
+      // 3. If customer has balance adjustment
+      if (customerBalanceDeduct != null && customerBalanceDeduct > 0) {
+        final sales = await txn.query(
+          'sales',
+          where: 'id = ?',
+          whereArgs: [ret.saleId],
+          limit: 1,
         );
+        if (sales.isNotEmpty && sales.first['customer_id'] != null) {
+          final custId = (sales.first['customer_id'] as num).toInt();
+          await _customerRepo.adjustCustomerBalance(
+            custId,
+            -customerBalanceDeduct,
+            -ret.totalRefund,
+            executor: txn,
+          );
+        }
       }
-      await db.rawUpdate(
-        '''
-        UPDATE products 
-        SET current_quantity = current_quantity + ?,
-            updated_at = ?
-        WHERE id = ?
-      ''',
-        [item.quantity, nowIso, item.productId],
-      );
-    }
 
-    // 3. If customer has balance adjustment
-    if (customerBalanceDeduct != null && customerBalanceDeduct > 0) {
-      // Find customer id from sale
-      final sales = await db.query('sales', where: 'id = ?', whereArgs: [ret.saleId], limit: 1);
-      if (sales.isNotEmpty && sales.first['customer_id'] != null) {
-        final custId = sales.first['customer_id'] as int;
-        await _customerRepo.adjustCustomerBalance(custId, -customerBalanceDeduct, -ret.totalRefund);
-      }
-    }
-
-    return id;
+      return id;
+    });
   }
 
   /// Records a payment against an existing unpaid or partially paid invoice,

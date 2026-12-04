@@ -7,28 +7,39 @@ class PurchaseRepository {
   final DatabaseHelper dbHelper = DatabaseHelper();
   final SupplierRepository _supplierRepo = SupplierRepository();
 
-  // Add purchase order and auto-update stock + supplier balance
+  // Add purchase order and auto-update stock + supplier balance atomically
   Future<int> addPurchase(Purchase purchase) async {
-    Database db = await dbHelper.database;
-    final id = await db.insert('purchases', purchase.toMap());
+    final Database db = await dbHelper.database;
+    final nowIso = DateTime.now().toIso8601String();
 
-    // 1. Update stock and buying price for each purchased item
-    for (var item in purchase.items) {
-      await db.rawUpdate('''
-        UPDATE products 
-        SET current_quantity = current_quantity + ?,
-            buying_price = ?,
-            updated_at = ?
-        WHERE id = ?
-      ''', [item.quantity, item.costPrice, DateTime.now().toIso8601String(), item.productId]);
-    }
+    return await db.transaction((txn) async {
+      final id = await txn.insert('purchases', purchase.toMap());
 
-    // 2. If purchase has due amount and supplier exists, update supplier balance
-    if (purchase.supplierId != null && purchase.dueAmount > 0) {
-      await _supplierRepo.adjustSupplierBalance(purchase.supplierId!, purchase.dueAmount);
-    }
+      // 1. Update stock and buying price for each purchased item
+      for (final item in purchase.items) {
+        await txn.rawUpdate(
+          '''
+          UPDATE products
+          SET current_quantity = current_quantity + ?,
+              buying_price = ?,
+              updated_at = ?
+          WHERE id = ?
+        ''',
+          [item.quantity, item.costPrice, nowIso, item.productId],
+        );
+      }
 
-    return id;
+      // 2. If purchase has due amount and supplier exists, update supplier balance
+      if (purchase.supplierId != null && purchase.dueAmount > 0) {
+        await _supplierRepo.adjustSupplierBalance(
+          purchase.supplierId!,
+          purchase.dueAmount,
+          executor: txn,
+        );
+      }
+
+      return id;
+    });
   }
 
   // Get all purchases
@@ -41,27 +52,41 @@ class PurchaseRepository {
     return maps.map((m) => Purchase.fromMap(m)).toList();
   }
 
-  // Record purchase return
-  Future<int> addPurchaseReturn(PurchaseReturn ret, List<PurchaseItem> returnedItems) async {
-    Database db = await dbHelper.database;
-    final id = await db.insert('purchase_returns', ret.toMap());
+  // Record purchase return atomically
+  Future<int> addPurchaseReturn(
+    PurchaseReturn ret,
+    List<PurchaseItem> returnedItems,
+  ) async {
+    final Database db = await dbHelper.database;
+    final nowIso = DateTime.now().toIso8601String();
 
-    // 1. Deduct stock for returned items
-    for (var item in returnedItems) {
-      await db.rawUpdate('''
-        UPDATE products 
-        SET current_quantity = MAX(0, current_quantity - ?),
-            updated_at = ?
-        WHERE id = ?
-      ''', [item.quantity, DateTime.now().toIso8601String(), item.productId]);
-    }
+    return await db.transaction((txn) async {
+      final id = await txn.insert('purchase_returns', ret.toMap());
 
-    // 2. Deduct from supplier balance if supplier exists
-    if (ret.supplierId != null) {
-      await _supplierRepo.adjustSupplierBalance(ret.supplierId!, -ret.totalAmount);
-    }
+      // 1. Deduct stock for returned items
+      for (final item in returnedItems) {
+        await txn.rawUpdate(
+          '''
+          UPDATE products
+          SET current_quantity = MAX(0, current_quantity - ?),
+              updated_at = ?
+          WHERE id = ?
+        ''',
+          [item.quantity, nowIso, item.productId],
+        );
+      }
 
-    return id;
+      // 2. Deduct from supplier balance if supplier exists
+      if (ret.supplierId != null) {
+        await _supplierRepo.adjustSupplierBalance(
+          ret.supplierId!,
+          -ret.totalAmount,
+          executor: txn,
+        );
+      }
+
+      return id;
+    });
   }
 
   // Get all purchase returns

@@ -27,8 +27,12 @@ class SettingsRepository {
   }
 
   // Set single setting
-  Future<void> setSetting(String key, String value) async {
-    final db = await _dbHelper.database;
+  Future<void> setSetting(
+    String key,
+    String value, {
+    DatabaseExecutor? executor,
+  }) async {
+    final DatabaseExecutor db = executor ?? await _dbHelper.database;
     await db.insert(
       'app_settings',
       {'key': key, 'value': value},

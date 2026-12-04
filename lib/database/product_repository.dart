@@ -126,20 +126,22 @@ class ProductRepository {
     );
   }
 
-  // Delete product (cleans up compatibility mappings & variants)
+  // Delete product atomically (cleans up compatibility mappings & variants)
   Future<int> deleteProduct(int id) async {
-    Database db = await dbHelper.database;
-    await db.delete(
-      'product_compatibility',
-      where: 'product_id = ?',
-      whereArgs: [id],
-    );
-    await db.delete(
-      'product_variants',
-      where: 'product_id = ?',
-      whereArgs: [id],
-    );
-    return await db.delete('products', where: 'id = ?', whereArgs: [id]);
+    final Database db = await dbHelper.database;
+    return await db.transaction((txn) async {
+      await txn.delete(
+        'product_compatibility',
+        where: 'product_id = ?',
+        whereArgs: [id],
+      );
+      await txn.delete(
+        'product_variants',
+        where: 'product_id = ?',
+        whereArgs: [id],
+      );
+      return await txn.delete('products', where: 'id = ?', whereArgs: [id]);
+    });
   }
 
   // Get low stock products

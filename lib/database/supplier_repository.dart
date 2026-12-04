@@ -53,8 +53,12 @@ class SupplierRepository {
   }
 
   // Adjust supplier balance (e.g. increase on unpaid purchase, decrease on payment/return)
-  Future<void> adjustSupplierBalance(int supplierId, double delta) async {
-    Database db = await dbHelper.database;
+  Future<void> adjustSupplierBalance(
+    int supplierId,
+    double delta, {
+    DatabaseExecutor? executor,
+  }) async {
+    final DatabaseExecutor db = executor ?? await dbHelper.database;
     await db.rawUpdate('''
       UPDATE suppliers 
       SET balance = MAX(0, balance + ?)
