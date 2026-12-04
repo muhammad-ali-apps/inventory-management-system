@@ -9,9 +9,11 @@ import '../models/compatibility_models.dart';
 import '../models/dashboard_models.dart';
 import '../models/product_model.dart';
 import '../utils/constants.dart';
+import 'brand_management_dialog.dart';
+import 'category_management_dialog.dart';
 
-/// Streamlined, commercial desktop Add / Edit Accessory dialog for a
-/// Mobile & Laptop Accessories Shop.
+/// Clean, beginner-friendly desktop Add / Edit Product dialog organized into
+/// three sections: Product Information, Stock & Pricing, and collapsible More Options.
 class ProductFormDialog extends StatefulWidget {
   final Product? product; // null for add, non-null for edit
   final VoidCallback onSaved;
@@ -23,7 +25,7 @@ class ProductFormDialog extends StatefulWidget {
     Product? product,
     required VoidCallback onSaved,
   }) async {
-    await showDialog(
+    await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (context) =>
@@ -32,7 +34,7 @@ class ProductFormDialog extends StatefulWidget {
   }
 
   @override
-  _ProductFormDialogState createState() => _ProductFormDialogState();
+  State<ProductFormDialog> createState() => _ProductFormDialogState();
 }
 
 class _ProductFormDialogState extends State<ProductFormDialog> {
@@ -46,58 +48,6 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
   static final List<TextInputFormatter> _decimalFormatters = [
     FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
   ];
-
-  // 1. Product Information
-  late TextEditingController _nameController;
-  late TextEditingController _brandController;
-  String? _selectedCategory;
-  String _selectedUnit = 'Pcs';
-  String? _imagePath;
-
-  // 2. Device Compatibility
-  String _deviceType = 'mobile'; // 'mobile', 'laptop', 'universal'
-  bool _userPickedDeviceType = false;
-  List<AccessoryCategory> _categories = [];
-  List<DeviceBrand> _allDeviceBrands = [];
-  List<DeviceModel> _allDeviceModels = [];
-  int? _activeDeviceBrandId;
-  final Set<int> _selectedModelIds = {};
-  final TextEditingController _modelSearchController = TextEditingController();
-
-  // 3. Category-Relevant Optional Specifications
-  late TextEditingController _connectorCtrl;
-  late TextEditingController _wattageCtrl;
-  late TextEditingController _cableLengthCtrl;
-  late TextEditingController _colorCtrl;
-  late TextEditingController _capacityCtrl;
-  late TextEditingController _materialCtrl;
-  late TextEditingController _outputCtrl;
-  late TextEditingController _connectionTypeCtrl;
-  late TextEditingController _protectorTypeCtrl;
-  late TextEditingController _laptopSizeCtrl;
-  late TextEditingController _interfaceTypeCtrl;
-  late TextEditingController _accessoryTypeCtrl;
-  String? _preservedWarranty; // Preserved silently on edit
-
-  // 4. Identification & Optional Variants
-  late TextEditingController _skuController;
-  late TextEditingController _barcodeController;
-  List<SellableProductVariant> _sellableVariants = [];
-  bool _showVariantsSection = false;
-
-  // 5. Stock & Pricing
-  late TextEditingController _quantityController;
-  late TextEditingController _minStockController;
-  late TextEditingController _buyPriceController;
-  late TextEditingController _sellPriceController;
-
-  // 6. Optional Additional Details (Notes — collapsed by default)
-  late TextEditingController _descController;
-  bool _showAdditionalDetails = false;
-
-  bool _isLoadingMeta = true;
-  bool _isSaving = false;
-
   static const List<String> _units = [
     'Pcs',
     'Box',
@@ -107,37 +57,73 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     'Meter',
   ];
 
-  static const List<String> _accessoryBrandSuggestions = [
-    'Anker',
-    'Baseus',
-    'UGREEN',
-    'Audionic',
-    'Ronin',
-    'Joyroom',
-    'Remax',
-    'Oraimo',
-    'Logitech',
-    'Apple',
-    'Samsung',
-    'Dell',
-    'HP',
-    'Lenovo',
-    'Kingston',
-    'SanDisk',
-    'Spigen',
-    'Generic',
-  ];
+  // Section A: Product Information
+  late TextEditingController _nameController;
+  String? _selectedCategory;
+  String? _selectedBrand;
+  bool _categoryValidationError = false;
+
+  // Section B: Stock & Pricing
+  late TextEditingController _quantityController;
+  late TextEditingController _minStockController;
+  late TextEditingController _buyPriceController;
+  late TextEditingController _sellPriceController;
+
+  // Section C: More Options (always visible)
+  late TextEditingController _skuController;
+  late TextEditingController _barcodeController;
+  bool _userEditedSku = false;
+  late final String _skuSuffix;
+  String _selectedUnit = 'Pcs';
+  String? _imagePath;
+
+  // Device compatibility (shown inside More Options only for accessory categories)
+  String _deviceType = 'mobile'; // 'mobile', 'laptop', 'universal'
+  bool _userPickedDeviceType = false;
+  List<AccessoryCategory> _categories = [];
+  List<String> _brands = [];
+  List<DeviceBrand> _allDeviceBrands = [];
+  List<DeviceModel> _allDeviceModels = [];
+  int? _activeDeviceBrandId;
+  final Set<int> _selectedModelIds = {};
+  final TextEditingController _modelSearchController = TextEditingController();
+
+  // Context-aware optional specifications
+  late TextEditingController _connectorCtrl;
+  late TextEditingController _wattageCtrl;
+  late TextEditingController _cableLengthCtrl;
+  late TextEditingController _colorCtrl;
+  late TextEditingController _sizeCtrl;
+  late TextEditingController _capacityCtrl;
+  late TextEditingController _materialCtrl;
+  late TextEditingController _outputCtrl;
+  late TextEditingController _connectionTypeCtrl;
+  late TextEditingController _protectorTypeCtrl;
+  late TextEditingController _laptopSizeCtrl;
+  late TextEditingController _interfaceTypeCtrl;
+  late TextEditingController _accessoryTypeCtrl;
+  String? _preservedWarranty;
+
+  // Variants
+  List<SellableProductVariant> _sellableVariants = [];
+
+  bool _isLoadingMeta = true;
+  bool _isSaving = false;
 
   @override
   void initState() {
     super.initState();
     final p = widget.product;
     final specs = p?.specifications ?? const ProductSpecifications();
+    final ts = DateTime.now().millisecondsSinceEpoch.toString();
+    _skuSuffix = ts.substring(ts.length - 5);
 
     _nameController = TextEditingController(text: p?.name ?? '');
-    _brandController = TextEditingController(text: p?.brand ?? '');
     _selectedCategory = (p?.category?.trim().isNotEmpty ?? false)
         ? p!.category!.trim()
+        : null;
+    _selectedBrand = (p?.brand?.trim().isNotEmpty ?? false)
+        ? p!.brand!.trim()
         : null;
     _selectedUnit = _units.contains(p?.unit) ? p!.unit : 'Pcs';
     _imagePath = p?.imagePath;
@@ -146,13 +132,14 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
       _deviceType = p.deviceType;
       _userPickedDeviceType = true;
     } else {
-      _deviceType = 'mobile';
+      _deviceType = 'universal';
     }
 
     _connectorCtrl = TextEditingController(text: specs.connectorType ?? '');
     _wattageCtrl = TextEditingController(text: specs.wattage ?? '');
     _cableLengthCtrl = TextEditingController(text: specs.cableLength ?? '');
     _colorCtrl = TextEditingController(text: specs.color ?? '');
+    _sizeCtrl = TextEditingController(text: specs.size ?? '');
     _capacityCtrl = TextEditingController(text: specs.capacity ?? '');
     _materialCtrl = TextEditingController(text: specs.material ?? '');
     _outputCtrl = TextEditingController(text: specs.output ?? '');
@@ -167,7 +154,11 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
         TextEditingController(text: specs.accessoryType ?? '');
     _preservedWarranty = specs.warrantyPeriod;
 
-    _skuController = TextEditingController(text: p?.sku ?? '');
+    final existingSku = p?.sku?.trim() ?? '';
+    _userEditedSku = p != null && existingSku.isNotEmpty;
+    _skuController = TextEditingController(
+      text: p != null ? existingSku : 'PRD-$_skuSuffix',
+    );
     _barcodeController = TextEditingController(text: p?.barcode ?? '');
 
     _quantityController = TextEditingController(
@@ -182,10 +173,8 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     _sellPriceController = TextEditingController(
       text: p != null ? _formatCleanPrice(p.sellingPrice) : '',
     );
-    _descController = TextEditingController(text: p?.description ?? '');
-    _showAdditionalDetails =
-        p?.description != null && p!.description!.trim().isNotEmpty;
 
+    _nameController.addListener(_syncAutoSkuFromName);
     _loadMetadata();
   }
 
@@ -196,13 +185,14 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
 
   @override
   void dispose() {
+    _nameController.removeListener(_syncAutoSkuFromName);
     _nameController.dispose();
-    _brandController.dispose();
     _modelSearchController.dispose();
     _connectorCtrl.dispose();
     _wattageCtrl.dispose();
     _cableLengthCtrl.dispose();
     _colorCtrl.dispose();
+    _sizeCtrl.dispose();
     _capacityCtrl.dispose();
     _materialCtrl.dispose();
     _outputCtrl.dispose();
@@ -217,14 +207,29 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     _minStockController.dispose();
     _buyPriceController.dispose();
     _sellPriceController.dispose();
-    _descController.dispose();
     super.dispose();
+  }
+
+  void _syncAutoSkuFromName() {
+    if (widget.product != null || _userEditedSku) return;
+    final clean = _nameController.text.trim().replaceAll(
+      RegExp(r'[^A-Za-z0-9]'),
+      '',
+    );
+    final prefix = clean.isNotEmpty
+        ? clean.substring(0, clean.length >= 3 ? 3 : clean.length).toUpperCase()
+        : 'PRD';
+    final nextSku = '$prefix-$_skuSuffix';
+    if (_skuController.text != nextSku) {
+      _skuController.text = nextSku;
+    }
   }
 
   Future<void> _loadMetadata() async {
     try {
       final results = await Future.wait<dynamic>([
         _compatRepo.getCategories(),
+        _compatRepo.getManagedBrands(),
         _compatRepo.getDeviceBrands(),
         _compatRepo.getDeviceModels(),
         if (widget.product?.id != null)
@@ -239,25 +244,24 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
 
       if (!mounted) return;
       final cats = results[0] as List<AccessoryCategory>;
-      final brands = results[1] as List<DeviceBrand>;
-      final models = results[2] as List<DeviceModel>;
-      final existingModels = results[3] as List<DeviceModel>;
-      final existingVariants = results[4] as List<SellableProductVariant>;
+      final brands = results[1] as List<String>;
+      final deviceBrands = results[2] as List<DeviceBrand>;
+      final models = results[3] as List<DeviceModel>;
+      final existingModels = results[4] as List<DeviceModel>;
+      final existingVariants = results[5] as List<SellableProductVariant>;
 
       setState(() {
         _categories = cats;
-        _allDeviceBrands = brands;
+        _brands = brands;
+        _allDeviceBrands = deviceBrands;
         _allDeviceModels = models;
         for (final m in existingModels) {
-          if (m.id != null) {
-            _selectedModelIds.add(m.id!);
-          }
+          if (m.id != null) _selectedModelIds.add(m.id!);
         }
         if (existingModels.isNotEmpty) {
           _activeDeviceBrandId = existingModels.first.brandId;
         }
         _sellableVariants = List.from(existingVariants);
-        _showVariantsSection = _sellableVariants.isNotEmpty;
         _isLoadingMeta = false;
       });
     } catch (_) {
@@ -265,19 +269,71 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     }
   }
 
+  Future<void> _refreshCategoriesAndKeepSelection() async {
+    final refreshed = await _compatRepo.getCategories();
+    if (!mounted) return;
+    setState(() {
+      _categories = refreshed;
+      if (_selectedCategory != null &&
+          !_categories.any(
+            (c) => c.name.toLowerCase() == _selectedCategory!.toLowerCase(),
+          )) {
+        _selectedCategory = null;
+      }
+    });
+  }
+
+  Future<void> _refreshBrandsAndKeepSelection() async {
+    final refreshed = await _compatRepo.getManagedBrands();
+    if (!mounted) return;
+    setState(() {
+      _brands = refreshed;
+      if (_selectedBrand != null &&
+          !_brands.any(
+            (b) => b.toLowerCase() == _selectedBrand!.toLowerCase(),
+          )) {
+        _selectedBrand = null;
+      }
+    });
+  }
+
+  AccessoryCategory? get _selectedCategoryRecord {
+    if (_selectedCategory == null) return null;
+    for (final c in _categories) {
+      if (c.name.toLowerCase() == _selectedCategory!.toLowerCase()) {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  bool get _isClothingSelected =>
+      ProductSpecifications.isClothingCategory(_selectedCategory);
+
+  /// Shows device compatibility inside More Options only when the selected
+  /// category is a mobile/laptop accessory or the product already has models linked.
+  bool get _shouldShowDeviceCompatibility {
+    if (_selectedModelIds.isNotEmpty) return true;
+    if (_isClothingSelected) return false;
+    final rec = _selectedCategoryRecord;
+    if (rec != null) {
+      return rec.groupType == 'mobile' || rec.groupType == 'laptop';
+    }
+    return false;
+  }
+
   void _onCategoryChanged(String? newCategory) {
     setState(() {
       _selectedCategory = newCategory;
+      _categoryValidationError = false;
       if (!_userPickedDeviceType && newCategory != null) {
-        final match = _categories.where((c) => c.name == newCategory);
-        if (match.isNotEmpty) {
-          final group = match.first.groupType;
-          if (group == 'mobile' || group == 'laptop') {
-            _deviceType = group;
-            _activeDeviceBrandId = null;
-          } else {
-            _deviceType = 'universal';
-          }
+        final rec = _selectedCategoryRecord;
+        if (rec != null &&
+            (rec.groupType == 'mobile' || rec.groupType == 'laptop')) {
+          _deviceType = rec.groupType;
+          _activeDeviceBrandId = null;
+        } else {
+          _deviceType = 'universal';
         }
       }
     });
@@ -290,12 +346,12 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     );
     final prefix = clean.isNotEmpty
         ? clean.substring(0, clean.length >= 3 ? 3 : clean.length).toUpperCase()
-        : 'ACC';
-    final randomPart = DateTime.now().millisecondsSinceEpoch
-        .toString()
-        .substring(7);
+        : 'PRD';
+    final ts = DateTime.now().millisecondsSinceEpoch.toString();
+    final suffix = ts.substring(ts.length - 5);
     setState(() {
-      _skuController.text = '$prefix-$randomPart';
+      _userEditedSku = true;
+      _skuController.text = '$prefix-$suffix';
     });
   }
 
@@ -328,22 +384,27 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
 
   Future<void> _quickAddCategoryDialog() async {
     final nameCtrl = TextEditingController();
-    String group = _deviceType == 'laptop' ? 'laptop' : 'mobile';
+    String group = _deviceType == 'laptop'
+        ? 'laptop'
+        : (_deviceType == 'mobile' ? 'mobile' : 'other');
     String? errorText;
 
     final created = await showDialog<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          surfaceTintColor: Colors.transparent,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+            side: const BorderSide(color: AppColors.cardBorder),
           ),
           title: const Text(
-            'Add Accessory Category',
+            'Add New Category',
             style: AppTheme.cardTitleStyle,
           ),
           content: SizedBox(
-            width: 380,
+            width: 360,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -352,15 +413,17 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                   autofocus: true,
                   decoration: InputDecoration(
                     labelText: 'Category Name *',
-                    hintText: 'Enter category name',
+                    hintText: 'e.g. Chargers, Shirts, Cables',
                     errorText: errorText,
+                    isDense: true,
                   ),
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   initialValue: group,
                   decoration: const InputDecoration(
-                    labelText: 'Category Group',
+                    labelText: 'Type',
+                    isDense: true,
                   ),
                   items: const [
                     DropdownMenuItem(
@@ -373,7 +436,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                     ),
                     DropdownMenuItem(
                       value: 'other',
-                      child: Text('General Accessories'),
+                      child: Text('General / Other'),
                     ),
                   ],
                   onChanged: (v) {
@@ -416,10 +479,79 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     if (created != null && mounted) {
       final refreshed = await _compatRepo.getCategories();
       if (!mounted) return;
-      setState(() {
-        _categories = refreshed;
-      });
+      setState(() => _categories = refreshed);
       _onCategoryChanged(created);
+    }
+  }
+
+  Future<void> _quickAddBrandDialog() async {
+    final nameCtrl = TextEditingController();
+    String? errorText;
+
+    final created = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+            side: const BorderSide(color: AppColors.cardBorder),
+          ),
+          title: const Text(
+            'Add New Brand',
+            style: AppTheme.cardTitleStyle,
+          ),
+          content: SizedBox(
+            width: 340,
+            child: TextField(
+              controller: nameCtrl,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: 'Brand Name *',
+                hintText: 'e.g. Samsung, Anker, Nike',
+                errorText: errorText,
+                isDense: true,
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final trimmed = nameCtrl.text.trim();
+                if (trimmed.isEmpty) {
+                  setDialogState(() => errorText = 'Brand name is required.');
+                  return;
+                }
+                final res = await _compatRepo.addProductBrand(trimmed);
+                if (!ctx.mounted) return;
+                if (res == -1) {
+                  setDialogState(
+                    () => errorText = 'Brand "$trimmed" already exists.',
+                  );
+                  return;
+                }
+                Navigator.pop(ctx, trimmed);
+              },
+              child: const Text('Add Brand'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nameCtrl.dispose();
+
+    if (created != null && mounted) {
+      final refreshed = await _compatRepo.getManagedBrands();
+      if (!mounted) return;
+      setState(() {
+        _brands = refreshed;
+        _selectedBrand = created;
+      });
     }
   }
 
@@ -430,23 +562,27 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     final added = await showDialog<DeviceBrand>(
       context: context,
       builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+          side: const BorderSide(color: AppColors.cardBorder),
         ),
         title: const Text(
           'Add Device Brand',
           style: AppTheme.cardTitleStyle,
         ),
         content: SizedBox(
-          width: 360,
+          width: 340,
           child: TextField(
             controller: nameCtrl,
             autofocus: true,
             decoration: InputDecoration(
-              labelText: 'Device Brand Name *',
+              labelText: 'Device Brand *',
               hintText: targetType == 'laptop'
-                  ? 'e.g. Dell, HP, Lenovo, MSI'
+                  ? 'e.g. Dell, HP, Lenovo'
                   : 'e.g. Apple, Samsung, Xiaomi',
+              isDense: true,
             ),
           ),
         ),
@@ -500,21 +636,27 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          surfaceTintColor: Colors.transparent,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+            side: const BorderSide(color: AppColors.cardBorder),
           ),
           title: Text(
             'Add ${targetType == 'laptop' ? 'Laptop' : 'Mobile'} Model',
             style: AppTheme.cardTitleStyle,
           ),
           content: SizedBox(
-            width: 380,
+            width: 360,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 DropdownButtonFormField<int>(
                   initialValue: selectedBrandId,
-                  decoration: const InputDecoration(labelText: 'Device Brand'),
+                  decoration: const InputDecoration(
+                    labelText: 'Device Brand',
+                    isDense: true,
+                  ),
                   items: eligibleBrands
                       .map(
                         (b) => DropdownMenuItem<int>(
@@ -536,6 +678,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                     hintText: targetType == 'laptop'
                         ? 'e.g. MacBook Air M3, XPS 15'
                         : 'e.g. iPhone 16 Pro, Galaxy S24',
+                    isDense: true,
                   ),
                 ),
               ],
@@ -586,6 +729,9 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     SellableProductVariant? existing,
     int? editIndex,
   }) async {
+    final isClothing = _isClothingSelected;
+    final showAccessoryAttrs = _shouldShowDeviceCompatibility;
+
     final labelCtrl = TextEditingController(text: existing?.variantLabel ?? '');
     final colorCtrl = TextEditingController(text: existing?.color ?? '');
     final connCtrl = TextEditingController(text: existing?.connectorType ?? '');
@@ -603,195 +749,290 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
           : '',
     );
 
-    final result = await showDialog<SellableProductVariant>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-        ),
-        title: Text(
-          existing == null ? 'Add Variant' : 'Edit Variant',
-          style: AppTheme.cardTitleStyle,
-        ),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: labelCtrl,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Variant Name *',
-                    hintText: 'e.g. Black / USB-C / 2m',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: colorCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Color',
-                          hintText: 'e.g. Black',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: connCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Connector',
-                          hintText: 'e.g. USB-C',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: lenCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Cable Length',
-                          hintText: 'e.g. 2m',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: wattCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Wattage',
-                          hintText: 'e.g. 65W',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: otherCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Other Option',
-                    hintText: 'e.g. Matte Finish, 15.6 inch',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: skuCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Variant SKU',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: barcodeCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Variant Barcode',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: qtyCtrl,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: _intFormatters,
-                        decoration: const InputDecoration(
-                          labelText: 'Stock Quantity',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: priceAdjCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                          signed: true,
-                        ),
-                        decoration: InputDecoration(
-                          labelText: 'Price Adj (+/- ${AppStrings.currency})',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+    String? variantNameError;
+
+    Widget buildVariantField({
+      required String label,
+      required TextEditingController controller,
+      String? hint,
+      bool required = false,
+      bool autofocus = false,
+      TextInputType? keyboardType,
+      List<TextInputFormatter>? inputFormatters,
+      String? errorText,
+    }) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildFieldLabel(label, required: required),
+          TextField(
+            controller: controller,
+            autofocus: autofocus,
+            keyboardType: keyboardType,
+            inputFormatters: inputFormatters,
+            style: const TextStyle(
+              fontSize: 12.5,
+              color: AppColors.textPrimary,
+            ),
+            decoration: _inputDecoration(hint: hint).copyWith(
+              errorText: errorText,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 10,
+              ),
             ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              final autoLabel = [
-                colorCtrl.text.trim(),
-                connCtrl.text.trim(),
-                lenCtrl.text.trim(),
-                wattCtrl.text.trim(),
-                otherCtrl.text.trim(),
-              ].where((s) => s.isNotEmpty).join(' / ');
-              final finalLabel = labelCtrl.text.trim().isNotEmpty
-                  ? labelCtrl.text.trim()
-                  : autoLabel;
-              if (finalLabel.isEmpty) return;
-
-              Navigator.pop(
-                ctx,
-                SellableProductVariant(
-                  id: existing?.id,
-                  productId: widget.product?.id,
-                  variantLabel: finalLabel,
-                  color: colorCtrl.text.trim().isNotEmpty
-                      ? colorCtrl.text.trim()
-                      : null,
-                  connectorType: connCtrl.text.trim().isNotEmpty
-                      ? connCtrl.text.trim()
-                      : null,
-                  cableLength: lenCtrl.text.trim().isNotEmpty
-                      ? lenCtrl.text.trim()
-                      : null,
-                  wattage: wattCtrl.text.trim().isNotEmpty
-                      ? wattCtrl.text.trim()
-                      : null,
-                  otherOption: otherCtrl.text.trim().isNotEmpty
-                      ? otherCtrl.text.trim()
-                      : null,
-                  sku: skuCtrl.text.trim().isNotEmpty
-                      ? skuCtrl.text.trim()
-                      : null,
-                  barcode: barcodeCtrl.text.trim().isNotEmpty
-                      ? barcodeCtrl.text.trim()
-                      : null,
-                  stockQuantity: int.tryParse(qtyCtrl.text.trim()) ?? 0,
-                  priceAdjustment:
-                      double.tryParse(priceAdjCtrl.text.trim()) ?? 0.0,
-                ),
-              );
-            },
-            child: Text(existing == null ? 'Add Variant' : 'Update Variant'),
-          ),
         ],
+      );
+    }
+
+    final result = await showDialog<SellableProductVariant>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+            side: const BorderSide(color: AppColors.cardBorder),
+          ),
+          titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 10),
+          contentPadding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+          actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          title: Text(
+            existing == null ? 'Add Variant' : 'Edit Variant',
+            style: AppTheme.cardTitleStyle,
+          ),
+          content: SizedBox(
+            width: 370,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  buildVariantField(
+                    label: 'Variant Name',
+                    required: true,
+                    autofocus: true,
+                    controller: labelCtrl,
+                    hint: isClothing
+                        ? 'e.g. Black / Large'
+                        : 'e.g. Black / USB-C',
+                    errorText: variantNameError,
+                  ),
+                  const SizedBox(height: 11),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: buildVariantField(
+                          label: 'Color',
+                          controller: colorCtrl,
+                          hint: 'e.g. Black',
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: buildVariantField(
+                          label: isClothing ? 'Size' : 'Option',
+                          controller: otherCtrl,
+                          hint: isClothing ? 'e.g. M, L, XL' : 'e.g. Matte',
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (showAccessoryAttrs) ...[
+                    const SizedBox(height: 11),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: buildVariantField(
+                            label: 'Connector',
+                            controller: connCtrl,
+                            hint: 'e.g. USB-C',
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: buildVariantField(
+                            label: 'Cable Length',
+                            controller: lenCtrl,
+                            hint: 'e.g. 2m',
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 11),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: buildVariantField(
+                            label: 'Wattage',
+                            controller: wattCtrl,
+                            hint: 'e.g. 65W',
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: buildVariantField(
+                            label: 'Variant SKU',
+                            controller: skuCtrl,
+                            hint: 'Optional',
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 11),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: buildVariantField(
+                            label: 'Variant Barcode',
+                            controller: barcodeCtrl,
+                            hint: 'Optional',
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: buildVariantField(
+                            label: 'Stock Quantity',
+                            controller: qtyCtrl,
+                            hint: '0',
+                            keyboardType: TextInputType.number,
+                            inputFormatters: _intFormatters,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 11),
+                    buildVariantField(
+                      label: 'Price Adjustment (${AppStrings.currency})',
+                      controller: priceAdjCtrl,
+                      hint: 'e.g. +100 or -50',
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                        signed: true,
+                      ),
+                    ),
+                  ] else ...[
+                    const SizedBox(height: 11),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: buildVariantField(
+                            label: 'Variant SKU',
+                            controller: skuCtrl,
+                            hint: 'Optional',
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: buildVariantField(
+                            label: 'Variant Barcode',
+                            controller: barcodeCtrl,
+                            hint: 'Optional',
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 11),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: buildVariantField(
+                            label: 'Stock Quantity',
+                            controller: qtyCtrl,
+                            hint: '0',
+                            keyboardType: TextInputType.number,
+                            inputFormatters: _intFormatters,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: buildVariantField(
+                            label: 'Price Diff (${AppStrings.currency})',
+                            controller: priceAdjCtrl,
+                            hint: 'e.g. +100',
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                              signed: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final autoLabel = [
+                  colorCtrl.text.trim(),
+                  connCtrl.text.trim(),
+                  lenCtrl.text.trim(),
+                  wattCtrl.text.trim(),
+                  otherCtrl.text.trim(),
+                ].where((s) => s.isNotEmpty).join(' / ');
+                final finalLabel = labelCtrl.text.trim().isNotEmpty
+                    ? labelCtrl.text.trim()
+                    : autoLabel;
+                if (finalLabel.isEmpty) {
+                  setDialogState(
+                    () => variantNameError = 'Enter a variant name.',
+                  );
+                  return;
+                }
+
+                Navigator.pop(
+                  ctx,
+                  SellableProductVariant(
+                    id: existing?.id,
+                    productId: widget.product?.id,
+                    variantLabel: finalLabel,
+                    color: colorCtrl.text.trim().isNotEmpty
+                        ? colorCtrl.text.trim()
+                        : null,
+                    connectorType: connCtrl.text.trim().isNotEmpty
+                        ? connCtrl.text.trim()
+                        : null,
+                    cableLength: lenCtrl.text.trim().isNotEmpty
+                        ? lenCtrl.text.trim()
+                        : null,
+                    wattage: wattCtrl.text.trim().isNotEmpty
+                        ? wattCtrl.text.trim()
+                        : null,
+                    otherOption: otherCtrl.text.trim().isNotEmpty
+                        ? otherCtrl.text.trim()
+                        : null,
+                    sku: skuCtrl.text.trim().isNotEmpty
+                        ? skuCtrl.text.trim()
+                        : null,
+                    barcode: barcodeCtrl.text.trim().isNotEmpty
+                        ? barcodeCtrl.text.trim()
+                        : null,
+                    stockQuantity: int.tryParse(qtyCtrl.text.trim()) ?? 0,
+                    priceAdjustment:
+                        double.tryParse(priceAdjCtrl.text.trim()) ?? 0.0,
+                  ),
+                );
+              },
+              child: Text(existing == null ? 'Add Variant' : 'Update Variant'),
+            ),
+          ],
+        ),
       ),
     );
 
@@ -808,7 +1049,6 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
 
     if (result != null && mounted) {
       setState(() {
-        _showVariantsSection = true;
         if (editIndex != null) {
           _sellableVariants[editIndex] = result;
         } else {
@@ -826,7 +1066,13 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
+    final hasCategory =
+        _selectedCategory != null && _selectedCategory!.trim().isNotEmpty;
+    if (!hasCategory) {
+      setState(() => _categoryValidationError = true);
+    }
+    final formValid = _formKey.currentState!.validate();
+    if (!formValid || !hasCategory) return;
 
     setState(() => _isSaving = true);
     try {
@@ -835,7 +1081,6 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
           double.tryParse(_sellPriceController.text.trim()) ?? 0.0;
       final quantity = int.tryParse(_quantityController.text.trim()) ?? 0;
       final minStock = int.tryParse(_minStockController.text.trim()) ?? 5;
-      // Preserve existing maxStockLevel silently so no DB data is lost
       final maxStock = widget.product?.maxStockLevel ?? 100;
 
       String? cleanText(TextEditingController c) =>
@@ -846,6 +1091,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
         wattage: cleanText(_wattageCtrl),
         cableLength: cleanText(_cableLengthCtrl),
         color: cleanText(_colorCtrl),
+        size: cleanText(_sizeCtrl),
         capacity: cleanText(_capacityCtrl),
         material: cleanText(_materialCtrl),
         output: cleanText(_outputCtrl),
@@ -857,13 +1103,21 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
         warrantyPeriod: _preservedWarranty,
       );
 
+      final brandValue =
+          (_selectedBrand != null && _selectedBrand!.trim().isNotEmpty)
+          ? _selectedBrand!.trim()
+          : null;
+      if (brandValue != null) {
+        await _compatRepo.addProductBrand(brandValue);
+      }
+
       final updatedProduct = Product(
         id: widget.product?.id,
         name: _nameController.text.trim(),
         sku: cleanText(_skuController),
         barcode: cleanText(_barcodeController),
-        category: _selectedCategory,
-        brand: cleanText(_brandController),
+        category: _selectedCategory!.trim(),
+        brand: brandValue,
         unit: _selectedUnit,
         currentQuantity: quantity,
         minStockLevel: minStock,
@@ -871,14 +1125,14 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
         buyingPrice: buyPrice,
         sellingPrice: sellPrice,
         imagePath: _imagePath,
-        deviceType: _deviceType,
+        deviceType: _shouldShowDeviceCompatibility ? _deviceType : 'universal',
         specificationsJson: specs.toJsonString(),
-        description: cleanText(_descController),
+        description: widget.product?.description,
         createdAt: widget.product?.createdAt ?? DateTime.now(),
         updatedAt: DateTime.now(),
       );
 
-      // Keep legacy variants_json synced for backward compatibility with POS / Invoices
+      // Keep legacy variants_json synced for POS & Invoice compatibility
       updatedProduct.variants = _sellableVariants
           .map(
             (v) => ProductVariant(
@@ -898,9 +1152,8 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
         productId = widget.product!.id!;
       }
 
-      // Persist explicit compatibility mappings matching the active device type
-      // (always empty for Universal)
-      final List<int> modelIdsToSave = _deviceType == 'universal'
+      final List<int> modelIdsToSave =
+          (!_shouldShowDeviceCompatibility || _deviceType == 'universal')
           ? const []
           : _allDeviceModels
                 .where(
@@ -912,8 +1165,6 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                 .map((m) => m.id!)
                 .toList();
       await _compatRepo.setProductCompatibility(productId, modelIdsToSave);
-
-      // Persist structured sellable variants
       await _compatRepo.saveProductVariants(productId, _sellableVariants);
 
       widget.onSaved();
@@ -923,8 +1174,8 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
           SnackBar(
             content: Text(
               widget.product == null
-                  ? 'Accessory "${updatedProduct.name}" added.'
-                  : 'Accessory "${updatedProduct.name}" updated.',
+                  ? 'Product "${updatedProduct.name}" added.'
+                  : 'Product "${updatedProduct.name}" updated.',
             ),
             backgroundColor: AppColors.success,
           ),
@@ -935,7 +1186,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
       setState(() => _isSaving = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Error saving accessory: $e'),
+          content: Text('Error saving product: $e'),
           backgroundColor: AppColors.danger,
         ),
       );
@@ -949,17 +1200,20 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     return Dialog(
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+        side: const BorderSide(color: AppColors.cardBorder),
       ),
       backgroundColor: AppColors.surface,
+      surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: 740,
-          maxHeight: MediaQuery.of(context).size.height * 0.9,
+          maxWidth: 660,
+          maxHeight: MediaQuery.of(context).size.height * 0.88,
         ),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            // 1. Fixed Navy Header
+            // Premium Dark Navy Header
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
               decoration: const BoxDecoration(
@@ -988,153 +1242,66 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          isEditing ? 'Edit Accessory' : 'Add New Accessory',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const Text(
-                          'Enter product details, compatibility, stock and pricing.',
-                          style: TextStyle(
-                            color: AppColors.sidebarTextMuted,
-                            fontSize: 11.5,
-                          ),
-                        ),
-                      ],
+                    child: Text(
+                      isEditing ? 'Edit Product' : 'Add New Product',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                   IconButton(
                     icon: const Icon(Icons.close_rounded, color: Colors.white),
                     tooltip: 'Close',
+                    visualDensity: VisualDensity.compact,
                     onPressed: () => Navigator.pop(context),
                   ),
                 ],
               ),
             ),
 
-            // Scrollable Form Body
-            Expanded(
+            // Form Body
+            Flexible(
               child: _isLoadingMeta
-                  ? const Center(
-                      child: CircularProgressIndicator(
-                        color: AppColors.primary,
+                  ? const SizedBox(
+                      height: 220,
+                      child: Center(
+                        child: CircularProgressIndicator(
+                          color: AppColors.primary,
+                        ),
                       ),
                     )
                   : SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+                      padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
                       child: Form(
                         key: _formKey,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            // 2. Product Information
-                            _buildSectionHeader(
-                              Icons.inventory_2_outlined,
-                              'Product Information',
-                            ),
+                            // Section A: Product Information
+                            _buildSectionTitle('Product Information'),
                             const SizedBox(height: 12),
                             _buildProductInfoSection(),
 
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 16),
-                              child: Divider(
-                                height: 1,
-                                color: AppColors.cardBorder,
-                              ),
-                            ),
+                            const SizedBox(height: 20),
 
-                            // 3. Device Compatibility
-                            _buildSectionHeader(
-                              _deviceType == 'laptop'
-                                  ? Icons.laptop_mac_outlined
-                                  : Icons.smartphone_outlined,
-                              'Device Compatibility',
-                            ),
-                            const SizedBox(height: 12),
-                            _buildCompatibilitySection(),
-
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 16),
-                              child: Divider(
-                                height: 1,
-                                color: AppColors.cardBorder,
-                              ),
-                            ),
-
-                            // 4. Category-Relevant Specifications (Optional)
-                            _buildSectionHeader(
-                              Icons.tune_rounded,
-                              'Specifications (Optional)',
-                            ),
-                            const SizedBox(height: 10),
-                            _buildSpecificationsSection(),
-
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 16),
-                              child: Divider(
-                                height: 1,
-                                color: AppColors.cardBorder,
-                              ),
-                            ),
-
-                            // 5. Product Identification
-                            _buildSectionHeader(
-                              Icons.qr_code_2_rounded,
-                              'Product Identification',
-                            ),
-                            const SizedBox(height: 12),
-                            _buildIdentificationSection(),
-
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 16),
-                              child: Divider(
-                                height: 1,
-                                color: AppColors.cardBorder,
-                              ),
-                            ),
-
-                            // 6. Product Variants (Collapsed by default)
-                            _buildVariantsSection(),
-
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 16),
-                              child: Divider(
-                                height: 1,
-                                color: AppColors.cardBorder,
-                              ),
-                            ),
-
-                            // 7. Stock & Pricing
-                            _buildSectionHeader(
-                              Icons.sell_outlined,
-                              'Stock & Pricing',
-                            ),
+                            // Section B: Stock & Pricing
+                            _buildSectionTitle('Stock & Pricing'),
                             const SizedBox(height: 12),
                             _buildStockAndPricingSection(isEditing: isEditing),
 
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 16),
-                              child: Divider(
-                                height: 1,
-                                color: AppColors.cardBorder,
-                              ),
-                            ),
+                            const SizedBox(height: 18),
 
-                            // 8. Additional Details (Collapsed optional notes)
-                            _buildAdditionalDetailsSection(),
+                            // Additional Product Fields (SKU, Barcode, Unit, Image, Specs, Variants)
+                            _buildMoreOptionsSection(),
                           ],
                         ),
                       ),
                     ),
             ),
 
-            // 10. Fixed Footer
+            // Fixed Footer
             const Divider(height: 1, color: AppColors.cardBorder),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
@@ -1174,7 +1341,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                             ),
                           )
                         : const Icon(Icons.check_rounded, size: 17),
-                    label: Text(_isSaving ? 'Saving...' : 'Save Accessory'),
+                    label: Text(_isSaving ? 'Saving...' : 'Save Product'),
                   ),
                 ],
               ),
@@ -1185,268 +1352,695 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     );
   }
 
-  Widget _buildSectionHeader(IconData icon, String title) {
-    return Row(
-      children: [
-        Icon(icon, size: 16, color: AppColors.secondary),
-        const SizedBox(width: 8),
-        Text(
-          title,
-          style: const TextStyle(
-            fontSize: 13.5,
-            fontWeight: FontWeight.w700,
-            color: AppColors.textPrimary,
-          ),
-        ),
-      ],
+  Widget _buildSectionTitle(String title) {
+    return Text(
+      title,
+      style: const TextStyle(
+        fontSize: 13.5,
+        fontWeight: FontWeight.w700,
+        color: AppColors.textPrimary,
+        letterSpacing: -0.1,
+      ),
     );
   }
 
-  InputDecoration _compactDecoration({
-    required String label,
+  Widget _buildFieldLabel(
+    String label, {
+    bool required = false,
+    bool optional = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: RichText(
+        text: TextSpan(
+          text: label,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: AppColors.textSecondary,
+          ),
+          children: [
+            if (required)
+              const TextSpan(
+                text: ' *',
+                style: TextStyle(
+                  color: AppColors.danger,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            if (!required && optional)
+              const TextSpan(
+                text: ' (Optional)',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: AppColors.textMuted,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  InputDecoration _inputDecoration({
     String? hint,
     Widget? suffixIcon,
     String? prefixText,
   }) {
     return InputDecoration(
-      labelText: label,
       hintText: hint,
       prefixText: prefixText,
+      prefixStyle: const TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+        color: AppColors.textSecondary,
+      ),
       isDense: true,
-      labelStyle: const TextStyle(fontSize: 12),
-      hintStyle: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+      filled: true,
+      fillColor: AppColors.background,
+      hintStyle: const TextStyle(fontSize: 12.5, color: AppColors.textMuted),
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       suffixIcon: suffixIcon,
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+        borderSide: const BorderSide(color: AppColors.cardBorder),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+        borderSide: const BorderSide(color: AppColors.accent, width: 1.5),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+        borderSide: const BorderSide(color: AppColors.danger),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(8),
+        borderSide: const BorderSide(color: AppColors.danger, width: 1.4),
+      ),
     );
   }
 
   // ---------------------------------------------------------------------------
-  // Section 2: Product Information (Compact layout + compact thumbnail upload)
+  // Section A: Product Information
   // ---------------------------------------------------------------------------
 
   Widget _buildProductInfoSection() {
     final categoryNames = <String>[
       ..._categories.map((c) => c.name),
       if (_selectedCategory != null &&
-          !_categories.any((c) => c.name == _selectedCategory))
+          !_categories.any(
+            (c) => c.name.toLowerCase() == _selectedCategory!.toLowerCase(),
+          ))
         _selectedCategory!,
     ];
 
-    final hasImage = _imagePath != null && File(_imagePath!).existsSync();
+    final brandNames = <String>[
+      ..._brands,
+      if (_selectedBrand != null &&
+          !_brands.any(
+            (b) => b.toLowerCase() == _selectedBrand!.toLowerCase(),
+          ))
+        _selectedBrand!,
+    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Compact Optional Image Picker
-            Column(
+        _buildFieldLabel('Product Name', required: true),
+        TextFormField(
+          controller: _nameController,
+          autofocus: widget.product == null,
+          style: const TextStyle(fontSize: 13, color: AppColors.textPrimary),
+          decoration: _inputDecoration(hint: 'e.g. Fast Charger 30W'),
+          validator: (v) => (v == null || v.trim().isEmpty)
+              ? 'Product name is required.'
+              : null,
+        ),
+        const SizedBox(height: 14),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final isNarrow = constraints.maxWidth < 460;
+            final categoryField = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                InkWell(
-                  onTap: _pickImage,
-                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                  child: Container(
-                    width: 68,
-                    height: 68,
-                    decoration: BoxDecoration(
-                      color: AppColors.background,
-                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                      border: Border.all(color: AppColors.cardBorder),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: hasImage
-                        ? Image.file(File(_imagePath!), fit: BoxFit.cover)
-                        : const Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.add_photo_alternate_outlined,
-                                size: 20,
-                                color: AppColors.textMuted,
-                              ),
-                              SizedBox(height: 2),
-                              Text(
-                                'Image',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: AppColors.textMuted,
-                                ),
-                              ),
-                            ],
-                          ),
+                _buildFieldLabel('Category', required: true),
+                _SearchableTaxonomyPicker(
+                  value: _selectedCategory,
+                  placeholder: 'Select category',
+                  searchHint: 'Search categories...',
+                  options: categoryNames,
+                  allowClear: false,
+                  hasError: _categoryValidationError,
+                  addActionLabel: '+ Add New Category',
+                  manageActionLabel: 'Manage Categories',
+                  onChanged: _onCategoryChanged,
+                  onAddNew: _quickAddCategoryDialog,
+                  onManage: () => CategoryManagementDialog.show(
+                    context,
+                    onChanged: _refreshCategoriesAndKeepSelection,
                   ),
                 ),
-                if (hasImage) ...[
-                  const SizedBox(height: 3),
-                  InkWell(
-                    onTap: () => setState(() => _imagePath = null),
-                    child: const Text(
-                      'Remove',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: AppColors.danger,
-                        fontWeight: FontWeight.w600,
-                      ),
+                if (_categoryValidationError)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 5, left: 4),
+                    child: Text(
+                      'Category is required.',
+                      style: TextStyle(fontSize: 11.5, color: AppColors.danger),
                     ),
                   ),
-                ],
               ],
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
+            );
+
+            final brandField = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildFieldLabel('Brand'),
+                _SearchableTaxonomyPicker(
+                  value: _selectedBrand,
+                  placeholder: 'Select brand (optional)',
+                  searchHint: 'Search brands...',
+                  options: brandNames,
+                  allowClear: true,
+                  hasError: false,
+                  addActionLabel: '+ Add New Brand',
+                  manageActionLabel: 'Manage Brands',
+                  onChanged: (v) => setState(() => _selectedBrand = v),
+                  onAddNew: _quickAddBrandDialog,
+                  onManage: () => BrandManagementDialog.show(
+                    context,
+                    onChanged: _refreshBrandsAndKeepSelection,
+                  ),
+                ),
+              ],
+            );
+
+            if (isNarrow) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  TextFormField(
-                    controller: _nameController,
-                    style: const TextStyle(fontSize: 13),
-                    decoration: _compactDecoration(
-                      label: 'Product Name *',
-                      hint: 'e.g. Anker 30W USB-C Fast Charger',
-                    ),
-                    validator: (v) => (v == null || v.trim().isEmpty)
-                        ? 'Product name is required.'
-                        : null,
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Category * + Quick Add
-                      Expanded(
-                        flex: 5,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: DropdownButtonFormField<String>(
-                                key: ValueKey('cat-$_selectedCategory'),
-                                initialValue:
-                                    categoryNames.contains(_selectedCategory)
-                                    ? _selectedCategory
-                                    : null,
-                                isExpanded: true,
-                                decoration: _compactDecoration(
-                                  label: 'Category *',
-                                  hint: 'Select category',
-                                ),
-                                items: categoryNames
-                                    .map(
-                                      (name) => DropdownMenuItem<String>(
-                                        value: name,
-                                        child: Text(
-                                          name,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(fontSize: 12.5),
-                                        ),
-                                      ),
-                                    )
-                                    .toList(),
-                                onChanged: _onCategoryChanged,
-                                validator: (v) =>
-                                    (v == null || v.trim().isEmpty)
-                                    ? 'Category is required.'
-                                    : null,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Tooltip(
-                              message: 'Add new category',
-                              child: SizedBox(
-                                height: 40,
-                                width: 38,
-                                child: OutlinedButton(
-                                  onPressed: _quickAddCategoryDialog,
-                                  style: OutlinedButton.styleFrom(
-                                    padding: EdgeInsets.zero,
-                                  ),
-                                  child: const Icon(
-                                    Icons.add_rounded,
-                                    size: 18,
-                                    color: AppColors.primaryDark,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      // Accessory Brand (Autocomplete)
-                      Expanded(
-                        flex: 4,
-                        child: Autocomplete<String>(
-                          initialValue: TextEditingValue(
-                            text: _brandController.text,
-                          ),
-                          optionsBuilder: (textEditingValue) {
-                            final q = textEditingValue.text
-                                .trim()
-                                .toLowerCase();
-                            if (q.isEmpty) {
-                              return _accessoryBrandSuggestions.take(6);
-                            }
-                            return _accessoryBrandSuggestions.where(
-                              (b) => b.toLowerCase().contains(q),
-                            );
-                          },
-                          onSelected: (val) => _brandController.text = val,
-                          fieldViewBuilder:
-                              (context, ctrl, focusNode, onSubmit) {
-                                if (ctrl.text != _brandController.text) {
-                                  ctrl.text = _brandController.text;
-                                }
-                                return TextFormField(
-                                  controller: ctrl,
-                                  focusNode: focusNode,
-                                  style: const TextStyle(fontSize: 13),
-                                  onChanged: (v) => _brandController.text = v,
-                                  decoration: _compactDecoration(
-                                    label: 'Accessory Brand',
-                                    hint: 'e.g. Anker, Baseus, Logitech',
-                                  ),
-                                );
-                              },
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      // Unit
-                      Expanded(
-                        flex: 2,
-                        child: DropdownButtonFormField<String>(
-                          initialValue: _selectedUnit,
-                          isExpanded: true,
-                          decoration: _compactDecoration(label: 'Unit'),
-                          items: _units
-                              .map(
-                                (u) => DropdownMenuItem<String>(
-                                  value: u,
-                                  child: Text(
-                                    u,
-                                    style: const TextStyle(fontSize: 12.5),
-                                  ),
-                                ),
-                              )
-                              .toList(),
-                          onChanged: (v) {
-                            if (v != null) setState(() => _selectedUnit = v);
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
+                  categoryField,
+                  const SizedBox(height: 12),
+                  brandField,
                 ],
-              ),
-            ),
-          ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: categoryField),
+                const SizedBox(width: 14),
+                Expanded(child: brandField),
+              ],
+            );
+          },
         ),
       ],
     );
   }
 
   // ---------------------------------------------------------------------------
-  // Section 3: Device Compatibility (Mobile / Laptop / Universal)
+  // Section B: Stock & Pricing
   // ---------------------------------------------------------------------------
+
+  Widget _buildStockAndPricingSection({required bool isEditing}) {
+    final buy = double.tryParse(_buyPriceController.text.trim()) ?? 0.0;
+    final sell = double.tryParse(_sellPriceController.text.trim()) ?? 0.0;
+    final profit = sell - buy;
+    final marginPct = buy > 0 ? (profit / buy) * 100.0 : 0.0;
+    final hasPrices = buy > 0 || sell > 0;
+
+    final Color profitColor = !hasPrices
+        ? AppColors.textSecondary
+        : (profit > 0
+              ? AppColors.success
+              : (profit < 0 ? AppColors.danger : AppColors.textPrimary));
+
+    Widget buildNumberField({
+      required String label,
+      required TextEditingController controller,
+      required List<TextInputFormatter> formatters,
+      bool required = false,
+      bool decimal = false,
+      String? prefixText,
+      String? hint,
+      ValueChanged<String>? onChanged,
+      FormFieldValidator<String>? validator,
+    }) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildFieldLabel(label, required: required),
+          TextFormField(
+            controller: controller,
+            keyboardType: decimal
+                ? const TextInputType.numberWithOptions(decimal: true)
+                : TextInputType.number,
+            inputFormatters: formatters,
+            onChanged: onChanged,
+            style: const TextStyle(
+              fontSize: 13,
+              color: AppColors.textPrimary,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+            decoration: _inputDecoration(prefixText: prefixText, hint: hint),
+            validator: validator,
+          ),
+        ],
+      );
+    }
+
+    final openingStockField = buildNumberField(
+      label: isEditing ? 'Current Stock' : 'Opening Stock',
+      controller: _quantityController,
+      formatters: _intFormatters,
+      hint: '0',
+      validator: (v) {
+        final parsed = int.tryParse(v?.trim() ?? '');
+        if (parsed == null || parsed < 0) return 'Enter 0 or more';
+        return null;
+      },
+    );
+
+    final minStockField = buildNumberField(
+      label: 'Minimum Stock',
+      controller: _minStockController,
+      formatters: _intFormatters,
+      hint: '5',
+      validator: (v) {
+        final parsed = int.tryParse(v?.trim() ?? '');
+        if (parsed == null || parsed < 0) return 'Enter 0 or more';
+        return null;
+      },
+    );
+
+    final purchasePriceField = buildNumberField(
+      label: 'Purchase Price',
+      required: true,
+      controller: _buyPriceController,
+      formatters: _decimalFormatters,
+      decimal: true,
+      prefixText: '${AppStrings.currency} ',
+      hint: '0',
+      onChanged: (_) => setState(() {}),
+      validator: (v) {
+        final parsed = double.tryParse(v?.trim() ?? '');
+        if (parsed == null || parsed < 0) return 'Enter valid price';
+        return null;
+      },
+    );
+
+    final sellingPriceField = buildNumberField(
+      label: 'Selling Price',
+      required: true,
+      controller: _sellPriceController,
+      formatters: _decimalFormatters,
+      decimal: true,
+      prefixText: '${AppStrings.currency} ',
+      hint: '0',
+      onChanged: (_) => setState(() {}),
+      validator: (v) {
+        final parsed = double.tryParse(v?.trim() ?? '');
+        if (parsed == null || parsed <= 0) return 'Enter valid price';
+        return null;
+      },
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth < 520) {
+              return Column(
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: openingStockField),
+                      const SizedBox(width: 12),
+                      Expanded(child: minStockField),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: purchasePriceField),
+                      const SizedBox(width: 12),
+                      Expanded(child: sellingPriceField),
+                    ],
+                  ),
+                ],
+              );
+            }
+
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: openingStockField),
+                const SizedBox(width: 12),
+                Expanded(child: minStockField),
+                const SizedBox(width: 12),
+                Expanded(child: purchasePriceField),
+                const SizedBox(width: 12),
+                Expanded(child: sellingPriceField),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 12),
+        // Live Estimated Profit per Unit
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: hasPrices && profit > 0
+                ? AppColors.successLight
+                : (hasPrices && profit < 0
+                      ? AppColors.dangerLight
+                      : AppColors.background),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: hasPrices && profit > 0
+                  ? AppColors.success.withValues(alpha: 0.25)
+                  : (hasPrices && profit < 0
+                        ? AppColors.danger.withValues(alpha: 0.3)
+                        : AppColors.cardBorder),
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Estimated Profit per Unit',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              Text(
+                hasPrices
+                    ? '${profit > 0 ? '+' : ''}${DashboardFormatters.currency(profit)} (${marginPct.toStringAsFixed(1)}%)'
+                    : DashboardFormatters.currency(0),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: profitColor,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Section C: More Options (Always Visible)
+  // ---------------------------------------------------------------------------
+
+  Widget _buildMoreOptionsSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // 1. Identification (SKU & Barcode)
+        _buildIdentificationFields(),
+        const SizedBox(height: 14),
+
+        // 2. Unit & Product Image
+        _buildUnitAndImageRow(),
+
+        // 3. Context-Aware Specifications
+        if (_selectedCategory != null) ...[
+          const SizedBox(height: 18),
+          _buildSubLabel('Specifications'),
+          const SizedBox(height: 10),
+          _buildSpecificationsFields(),
+        ],
+
+        // 4. Device Compatibility (only for mobile/laptop accessory categories)
+        if (_shouldShowDeviceCompatibility) ...[
+          const SizedBox(height: 18),
+          _buildSubLabel('Device Compatibility'),
+          const SizedBox(height: 10),
+          _buildCompatibilitySection(),
+        ],
+
+        // 5. Product Variants
+        const SizedBox(height: 18),
+        _buildVariantsSection(),
+      ],
+    );
+  }
+
+  Widget _buildSubLabel(String title) {
+    return Text(
+      title,
+      style: const TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w700,
+        color: AppColors.textPrimary,
+      ),
+    );
+  }
+
+  Widget _buildIdentificationFields() {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildFieldLabel('SKU'),
+              TextFormField(
+                controller: _skuController,
+                onChanged: (_) => _userEditedSku = true,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.textPrimary,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+                decoration: _inputDecoration(
+                  hint: 'Auto-generated',
+                  suffixIcon: IconButton(
+                    tooltip: 'Generate SKU',
+                    icon: const Icon(
+                      Icons.refresh_rounded,
+                      size: 17,
+                      color: AppColors.primary,
+                    ),
+                    onPressed: _generateSku,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildFieldLabel('Barcode'),
+              TextFormField(
+                controller: _barcodeController,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.textPrimary,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+                decoration: _inputDecoration(
+                  hint: 'Scan or generate',
+                  suffixIcon: IconButton(
+                    tooltip: 'Generate barcode',
+                    icon: const Icon(
+                      Icons.qr_code_scanner_rounded,
+                      size: 17,
+                      color: AppColors.primary,
+                    ),
+                    onPressed: _generateBarcode,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildUnitAndImageRow() {
+    final hasImage = _imagePath != null && File(_imagePath!).existsSync();
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildFieldLabel('Unit'),
+              DropdownButtonFormField<String>(
+                initialValue: _selectedUnit,
+                isExpanded: true,
+                decoration: _inputDecoration(),
+                items: _units
+                    .map(
+                      (u) => DropdownMenuItem<String>(
+                        value: u,
+                        child: Text(u, style: const TextStyle(fontSize: 12.5)),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) setState(() => _selectedUnit = v);
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildFieldLabel('Product Image', optional: true),
+              Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: AppColors.background,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppColors.cardBorder),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: hasImage
+                        ? Image.file(File(_imagePath!), fit: BoxFit.cover)
+                        : const Icon(
+                            Icons.image_outlined,
+                            size: 18,
+                            color: AppColors.textMuted,
+                          ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: _pickImage,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      minimumSize: const Size(0, 40),
+                    ),
+                    child: Text(
+                      hasImage ? 'Change' : 'Upload',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                  ),
+                  if (hasImage) ...[
+                    const SizedBox(width: 6),
+                    TextButton(
+                      onPressed: () => setState(() => _imagePath = null),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.danger,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      child: const Text(
+                        'Remove',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSpecificationsFields() {
+    final keys = ProductSpecifications.relevantKeysForCategory(
+      _selectedCategory,
+    );
+    if (keys.isEmpty) return const SizedBox.shrink();
+
+    final fields = keys.map(_buildSpecFieldForKey).toList();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final colWidth = (constraints.maxWidth - 12) / 2;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 10,
+          children: fields
+              .map(
+                (field) => SizedBox(
+                  width: fields.length == 1 ? constraints.maxWidth : colWidth,
+                  child: field,
+                ),
+              )
+              .toList(),
+        );
+      },
+    );
+  }
+
+  Widget _buildSpecFieldForKey(String key) {
+    Widget specInput(
+      String label,
+      TextEditingController ctrl,
+      String hint,
+    ) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildFieldLabel(label),
+          TextFormField(
+            controller: ctrl,
+            style: const TextStyle(fontSize: 12.5, color: AppColors.textPrimary),
+            decoration: _inputDecoration(hint: hint),
+          ),
+        ],
+      );
+    }
+
+    switch (key) {
+      case 'connector_type':
+        return specInput('Connector Type', _connectorCtrl, 'e.g. USB-C');
+      case 'wattage':
+        return specInput('Wattage', _wattageCtrl, 'e.g. 30W PD');
+      case 'cable_length':
+        return specInput('Cable Length', _cableLengthCtrl, 'e.g. 1.5m');
+      case 'capacity':
+        return specInput('Capacity', _capacityCtrl, 'e.g. 10000mAh');
+      case 'output':
+        return specInput('Output', _outputCtrl, 'e.g. 22.5W');
+      case 'connection_type':
+        return specInput('Connection', _connectionTypeCtrl, 'e.g. Bluetooth');
+      case 'protector_type':
+        return specInput('Protector Type', _protectorTypeCtrl, 'e.g. 9H Glass');
+      case 'laptop_size':
+        return specInput('Laptop Size', _laptopSizeCtrl, 'e.g. 15.6 inch');
+      case 'interface_type':
+        return specInput('Interface', _interfaceTypeCtrl, 'e.g. USB-C');
+      case 'accessory_type':
+        return specInput('Type', _accessoryTypeCtrl, 'e.g. M.2 SSD');
+      case 'size':
+        return specInput('Size', _sizeCtrl, 'e.g. S, M, L, XL');
+      case 'material':
+        return specInput('Material', _materialCtrl, 'e.g. Silicone, Cotton');
+      case 'color':
+      default:
+        return specInput('Color', _colorCtrl, 'e.g. Black');
+    }
+  }
 
   Widget _buildCompatibilitySection() {
     final isUniversal = _deviceType == 'universal';
@@ -1454,7 +2048,6 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
         .where((b) => b.deviceType == _deviceType || b.deviceType == 'both')
         .toList();
 
-    // Ensure active brand filter belongs to current device type
     final int? effectiveBrandId =
         (_activeDeviceBrandId != null &&
             eligibleBrands.any((b) => b.id == _activeDeviceBrandId))
@@ -1485,7 +2078,6 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Clean Segmented Selector
         Row(
           children: [
             _deviceTypeSegment(
@@ -1507,24 +2099,8 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
             ),
           ],
         ),
-
-        const SizedBox(height: 12),
-
-        if (isUniversal)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: AppTheme.subtlePanelDecoration(),
-            child: const Text(
-              'Compatible with multiple devices or standard connections.',
-              style: TextStyle(
-                fontSize: 12,
-                color: AppColors.textSecondary,
-              ),
-            ),
-          )
-        else ...[
-          // Device Brand + Model Search Row
+        if (!isUniversal) ...[
+          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
@@ -1536,13 +2112,13 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                         key: ValueKey('devbrand-$_deviceType-$effectiveBrandId'),
                         initialValue: effectiveBrandId,
                         isExpanded: true,
-                        decoration: _compactDecoration(label: 'Device Brand'),
+                        decoration: _inputDecoration(),
                         items: [
                           DropdownMenuItem<int?>(
                             value: null,
                             child: Text(
                               'All ${_deviceType == 'laptop' ? 'Laptop' : 'Mobile'} Brands',
-                              style: const TextStyle(fontSize: 12.5),
+                              style: const TextStyle(fontSize: 12),
                             ),
                           ),
                           ...eligibleBrands.map(
@@ -1551,39 +2127,35 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                               child: Text(
                                 b.name,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 12.5),
+                                style: const TextStyle(fontSize: 12),
                               ),
                             ),
                           ),
                         ],
-                        onChanged: (v) {
-                          setState(() => _activeDeviceBrandId = v);
-                        },
+                        onChanged: (v) =>
+                            setState(() => _activeDeviceBrandId = v),
                       ),
                     ),
                     const SizedBox(width: 6),
-                    Tooltip(
-                      message: 'Add device brand',
-                      child: SizedBox(
-                        height: 40,
-                        width: 36,
-                        child: OutlinedButton(
-                          onPressed: _quickAddDeviceBrandDialog,
-                          style: OutlinedButton.styleFrom(
-                            padding: EdgeInsets.zero,
-                          ),
-                          child: const Icon(
-                            Icons.add_rounded,
-                            size: 17,
-                            color: AppColors.primaryDark,
-                          ),
+                    SizedBox(
+                      height: 40,
+                      width: 36,
+                      child: OutlinedButton(
+                        onPressed: _quickAddDeviceBrandDialog,
+                        style: OutlinedButton.styleFrom(
+                          padding: EdgeInsets.zero,
+                        ),
+                        child: const Icon(
+                          Icons.add_rounded,
+                          size: 16,
+                          color: AppColors.primary,
                         ),
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
                 flex: 5,
                 child: Row(
@@ -1591,13 +2163,10 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                     Expanded(
                       child: TextField(
                         controller: _modelSearchController,
-                        style: const TextStyle(fontSize: 12.5),
+                        style: const TextStyle(fontSize: 12),
                         onChanged: (_) => setState(() {}),
-                        decoration: _compactDecoration(
-                          label: 'Search Compatible Model(s)',
-                          hint: _deviceType == 'laptop'
-                              ? 'e.g. MacBook, XPS, ThinkPad'
-                              : 'e.g. iPhone 16, Galaxy S24',
+                        decoration: _inputDecoration(
+                          hint: 'Search models...',
                           suffixIcon: _modelSearchController.text.isNotEmpty
                               ? IconButton(
                                   icon: const Icon(
@@ -1614,24 +2183,21 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                       ),
                     ),
                     const SizedBox(width: 6),
-                    Tooltip(
-                      message: 'Add new compatible model',
-                      child: SizedBox(
-                        height: 40,
-                        child: OutlinedButton.icon(
-                          onPressed: _quickAddDeviceModelDialog,
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                          ),
-                          icon: const Icon(
-                            Icons.add_rounded,
-                            size: 15,
-                            color: AppColors.primaryDark,
-                          ),
-                          label: const Text(
-                            'Model',
-                            style: TextStyle(fontSize: 12),
-                          ),
+                    SizedBox(
+                      height: 40,
+                      child: OutlinedButton.icon(
+                        onPressed: _quickAddDeviceModelDialog,
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        icon: const Icon(
+                          Icons.add_rounded,
+                          size: 15,
+                          color: AppColors.primary,
+                        ),
+                        label: const Text(
+                          'Model',
+                          style: TextStyle(fontSize: 12),
                         ),
                       ),
                     ),
@@ -1640,25 +2206,19 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
               ),
             ],
           ),
-
-          const SizedBox(height: 10),
-
-          // Multi-select Compatible Models Box
+          const SizedBox(height: 8),
           Container(
             width: double.infinity,
-            constraints: const BoxConstraints(maxHeight: 132),
-            padding: const EdgeInsets.all(10),
+            constraints: const BoxConstraints(maxHeight: 112),
+            padding: const EdgeInsets.all(8),
             decoration: AppTheme.subtlePanelDecoration(),
             child: visibleModels.isEmpty
                 ? const Center(
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(vertical: 8),
-                      child: Text(
-                        'No matching device models. Click + Model to add one.',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: AppColors.textMuted,
-                        ),
+                    child: Text(
+                      'No matching models.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.textMuted,
                       ),
                     ),
                   )
@@ -1716,61 +2276,15 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                     ),
                   ),
           ),
-
           if (selectedModels.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  'Selected (${selectedModels.length}):',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                ...selectedModels.map(
-                  (m) => Container(
-                    padding: const EdgeInsets.only(
-                      left: 7,
-                      right: 4,
-                      top: 2.5,
-                      bottom: 2.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.primaryLight,
-                      borderRadius: BorderRadius.circular(4),
-                      border: Border.all(color: AppColors.accentSoft),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          m.fullLabel,
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.primaryDark,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        InkWell(
-                          onTap: () =>
-                              setState(() => _selectedModelIds.remove(m.id)),
-                          child: const Icon(
-                            Icons.close_rounded,
-                            size: 13,
-                            color: AppColors.primaryDark,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+            const SizedBox(height: 6),
+            Text(
+              '${selectedModels.length} model${selectedModels.length == 1 ? '' : 's'} selected',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: AppColors.primary,
+              ),
             ),
           ],
         ],
@@ -1796,7 +2310,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
         },
         borderRadius: BorderRadius.circular(AppTheme.radiusSm),
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 8),
+          padding: const EdgeInsets.symmetric(vertical: 7),
           decoration: BoxDecoration(
             color: active ? AppColors.secondary : AppColors.background,
             borderRadius: BorderRadius.circular(AppTheme.radiusSm),
@@ -1809,7 +2323,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
             children: [
               Icon(
                 icon,
-                size: 15,
+                size: 14,
                 color: active ? AppColors.accent : AppColors.textSecondary,
               ),
               const SizedBox(width: 6),
@@ -1828,263 +2342,28 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // Section 4: Category-Specific Specifications (Optional)
-  // ---------------------------------------------------------------------------
-
-  Widget _buildSpecificationsSection() {
-    final keys = ProductSpecifications.relevantKeysForCategory(
-      _selectedCategory,
-    );
-
-    if (keys.isEmpty) {
-      return Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: AppTheme.subtlePanelDecoration(),
-        child: const Text(
-          'Select a category above to view relevant specification fields.',
-          style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-        ),
-      );
-    }
-
-    final fields = keys.map(_buildSpecFieldForKey).toList();
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final colWidth = (constraints.maxWidth - 10) / 2;
-        return Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: fields
-              .map(
-                (field) => SizedBox(
-                  width: fields.length == 1 ? constraints.maxWidth : colWidth,
-                  child: field,
-                ),
-              )
-              .toList(),
-        );
-      },
-    );
-  }
-
-  Widget _buildSpecFieldForKey(String key) {
-    switch (key) {
-      case 'connector_type':
-        return TextFormField(
-          controller: _connectorCtrl,
-          style: const TextStyle(fontSize: 12.5),
-          decoration: _compactDecoration(
-            label: 'Connector Type',
-            hint: 'e.g. USB-C, Lightning, 3.5mm, Barrel Pin',
-          ),
-        );
-      case 'wattage':
-        return TextFormField(
-          controller: _wattageCtrl,
-          style: const TextStyle(fontSize: 12.5),
-          decoration: _compactDecoration(
-            label: 'Wattage',
-            hint: 'e.g. 20W, 30W PD, 65W GaN',
-          ),
-        );
-      case 'cable_length':
-        return TextFormField(
-          controller: _cableLengthCtrl,
-          style: const TextStyle(fontSize: 12.5),
-          decoration: _compactDecoration(
-            label: 'Cable Length',
-            hint: 'e.g. 1m, 1.5m, 2m',
-          ),
-        );
-      case 'capacity':
-        return TextFormField(
-          controller: _capacityCtrl,
-          style: const TextStyle(fontSize: 12.5),
-          decoration: _compactDecoration(
-            label: 'Capacity',
-            hint: 'e.g. 10000mAh, 20000mAh, 512GB, 16GB',
-          ),
-        );
-      case 'output':
-        return TextFormField(
-          controller: _outputCtrl,
-          style: const TextStyle(fontSize: 12.5),
-          decoration: _compactDecoration(
-            label: 'Output',
-            hint: 'e.g. 22.5W Fast Charge, 65W PD',
-          ),
-        );
-      case 'connection_type':
-        return TextFormField(
-          controller: _connectionTypeCtrl,
-          style: const TextStyle(fontSize: 12.5),
-          decoration: _compactDecoration(
-            label: 'Connection Type',
-            hint: 'e.g. Wired, Bluetooth 5.3, 2.4GHz Wireless',
-          ),
-        );
-      case 'protector_type':
-        return TextFormField(
-          controller: _protectorTypeCtrl,
-          style: const TextStyle(fontSize: 12.5),
-          decoration: _compactDecoration(
-            label: 'Protector Type',
-            hint: 'e.g. 9H Tempered Glass, Matte, Privacy',
-          ),
-        );
-      case 'laptop_size':
-        return TextFormField(
-          controller: _laptopSizeCtrl,
-          style: const TextStyle(fontSize: 12.5),
-          decoration: _compactDecoration(
-            label: 'Laptop Size',
-            hint: 'e.g. 13"–14", 15.6", 17"',
-          ),
-        );
-      case 'interface_type':
-        return TextFormField(
-          controller: _interfaceTypeCtrl,
-          style: const TextStyle(fontSize: 12.5),
-          decoration: _compactDecoration(
-            label: 'Interface',
-            hint: 'e.g. USB-A, USB-C, NVMe PCIe, SATA',
-          ),
-        );
-      case 'accessory_type':
-        return TextFormField(
-          controller: _accessoryTypeCtrl,
-          style: const TextStyle(fontSize: 12.5),
-          decoration: _compactDecoration(
-            label: 'Type',
-            hint: 'e.g. M.2 SSD, 2.5" Enclosure, DDR4 RAM',
-          ),
-        );
-      case 'material':
-        return TextFormField(
-          controller: _materialCtrl,
-          style: const TextStyle(fontSize: 12.5),
-          decoration: _compactDecoration(
-            label: 'Material',
-            hint: 'e.g. Silicone, TPU, Nylon, Aluminum',
-          ),
-        );
-      case 'color':
-      default:
-        return TextFormField(
-          controller: _colorCtrl,
-          style: const TextStyle(fontSize: 12.5),
-          decoration: _compactDecoration(
-            label: 'Color',
-            hint: 'e.g. Black, White, Transparent',
-          ),
-        );
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Section 5: Product Identification (SKU & Barcode)
-  // ---------------------------------------------------------------------------
-
-  Widget _buildIdentificationSection() {
-    return Row(
-      children: [
-        Expanded(
-          child: TextFormField(
-            controller: _skuController,
-            style: const TextStyle(
-              fontSize: 12.5,
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
-            decoration: _compactDecoration(
-              label: 'SKU',
-              hint: 'Auto-generate or enter SKU',
-              suffixIcon: IconButton(
-                tooltip: 'Auto-generate SKU',
-                icon: const Icon(
-                  Icons.refresh_rounded,
-                  size: 17,
-                  color: AppColors.primaryDark,
-                ),
-                onPressed: _generateSku,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: TextFormField(
-            controller: _barcodeController,
-            style: const TextStyle(
-              fontSize: 12.5,
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
-            decoration: _compactDecoration(
-              label: 'Barcode (Optional)',
-              hint: 'Scan or generate barcode',
-              suffixIcon: IconButton(
-                tooltip: 'Generate barcode',
-                icon: const Icon(
-                  Icons.qr_code_scanner_rounded,
-                  size: 17,
-                  color: AppColors.primaryDark,
-                ),
-                onPressed: _generateBarcode,
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // Section 6: Product Variants (Collapsed by default)
-  // ---------------------------------------------------------------------------
-
   Widget _buildVariantsSection() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            const Icon(
-              Icons.layers_outlined,
-              size: 16,
-              color: AppColors.secondary,
-            ),
-            const SizedBox(width: 8),
             const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Product Variants (Optional)',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                  Text(
-                    'Use variants for different colors, connectors or other sellable options.',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                ],
+              child: Text(
+                'Product Variants',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
               ),
             ),
-            const SizedBox(width: 10),
             OutlinedButton.icon(
               onPressed: () => _openAddVariantDialog(),
               style: OutlinedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
-                  vertical: 7,
+                  vertical: 6,
                 ),
                 minimumSize: const Size(0, 32),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -2092,13 +2371,13 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
               icon: const Icon(
                 Icons.add_rounded,
                 size: 15,
-                color: AppColors.primaryDark,
+                color: AppColors.primary,
               ),
-              label: const Text('Add Variant'),
+              label: const Text('Add Variant', style: TextStyle(fontSize: 12)),
             ),
           ],
         ),
-        if (_showVariantsSection && _sellableVariants.isNotEmpty) ...[
+        if (_sellableVariants.isNotEmpty) ...[
           const SizedBox(height: 10),
           Container(
             decoration: AppTheme.subtlePanelDecoration(),
@@ -2128,7 +2407,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                 'Stock: ${_sellableVariants[idx].stockQuantity}'
                                 '${_sellableVariants[idx].sku != null ? ' • SKU: ${_sellableVariants[idx].sku}' : ''}'
                                 '${_sellableVariants[idx].barcode != null ? ' • Barcode: ${_sellableVariants[idx].barcode}' : ''}'
-                                '${_sellableVariants[idx].priceAdjustment != 0 ? ' • Adj: ${_sellableVariants[idx].priceAdjustment > 0 ? '+' : ''}${DashboardFormatters.currency(_sellableVariants[idx].priceAdjustment)}' : ''}',
+                                '${_sellableVariants[idx].priceAdjustment != 0 ? ' • ${_sellableVariants[idx].priceAdjustment > 0 ? '+' : ''}${DashboardFormatters.currency(_sellableVariants[idx].priceAdjustment)}' : ''}',
                                 style: const TextStyle(
                                   fontSize: 11,
                                   color: AppColors.textSecondary,
@@ -2158,14 +2437,8 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                             color: AppColors.danger,
                           ),
                           visualDensity: VisualDensity.compact,
-                          onPressed: () {
-                            setState(() {
-                              _sellableVariants.removeAt(idx);
-                              if (_sellableVariants.isEmpty) {
-                                _showVariantsSection = false;
-                              }
-                            });
-                          },
+                          onPressed: () =>
+                              setState(() => _sellableVariants.removeAt(idx)),
                         ),
                       ],
                     ),
@@ -2180,236 +2453,434 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
       ],
     );
   }
+}
 
-  // ---------------------------------------------------------------------------
-  // Section 7: Stock & Pricing (Opening Stock, Min Stock, Purchase, Selling + Margin)
-  // ---------------------------------------------------------------------------
+/// Searchable desktop dropdown for Category and Brand selection.
+/// Opens directly beneath the trigger field with compact rows, live search,
+/// "+ Add New ..." action, and "Manage ..." shortcut.
+class _SearchableTaxonomyPicker extends StatefulWidget {
+  final String? value;
+  final String placeholder;
+  final String searchHint;
+  final List<String> options;
+  final bool allowClear;
+  final bool hasError;
+  final String addActionLabel;
+  final String manageActionLabel;
+  final ValueChanged<String?> onChanged;
+  final VoidCallback onAddNew;
+  final VoidCallback onManage;
 
-  Widget _buildStockAndPricingSection({required bool isEditing}) {
-    final buy = double.tryParse(_buyPriceController.text.trim()) ?? 0.0;
-    final sell = double.tryParse(_sellPriceController.text.trim()) ?? 0.0;
-    final margin = sell - buy;
-    final marginPct = buy > 0 ? (margin / buy) * 100.0 : 0.0;
-    final hasPrices = buy > 0 || sell > 0;
+  const _SearchableTaxonomyPicker({
+    required this.value,
+    required this.placeholder,
+    required this.searchHint,
+    required this.options,
+    required this.allowClear,
+    required this.hasError,
+    required this.addActionLabel,
+    required this.manageActionLabel,
+    required this.onChanged,
+    required this.onAddNew,
+    required this.onManage,
+  });
 
-    final Color marginColor = !hasPrices
-        ? AppColors.textSecondary
-        : (margin > 0
-              ? AppColors.success
-              : (margin < 0 ? AppColors.danger : AppColors.textPrimary));
+  @override
+  State<_SearchableTaxonomyPicker> createState() =>
+      _SearchableTaxonomyPickerState();
+}
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: TextFormField(
-                controller: _quantityController,
-                keyboardType: TextInputType.number,
-                inputFormatters: _intFormatters,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-                decoration: _compactDecoration(
-                  label: isEditing ? 'Current Stock *' : 'Opening Stock *',
-                ),
-                validator: (v) {
-                  final parsed = int.tryParse(v?.trim() ?? '');
-                  if (parsed == null || parsed < 0) {
-                    return 'Enter 0 or higher.';
-                  }
-                  return null;
-                },
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TextFormField(
-                controller: _minStockController,
-                keyboardType: TextInputType.number,
-                inputFormatters: _intFormatters,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-                decoration: _compactDecoration(label: 'Minimum Stock *'),
-                validator: (v) {
-                  final parsed = int.tryParse(v?.trim() ?? '');
-                  if (parsed == null || parsed < 0) {
-                    return 'Enter 0 or higher.';
-                  }
-                  return null;
-                },
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TextFormField(
-                controller: _buyPriceController,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                inputFormatters: _decimalFormatters,
-                onChanged: (_) => setState(() {}),
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-                decoration: _compactDecoration(
-                  label: 'Purchase Price *',
-                  prefixText: '${AppStrings.currency} ',
-                ),
-                validator: (v) {
-                  final parsed = double.tryParse(v?.trim() ?? '');
-                  if (parsed == null || parsed < 0) {
-                    return 'Enter valid price.';
-                  }
-                  return null;
-                },
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TextFormField(
-                controller: _sellPriceController,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                inputFormatters: _decimalFormatters,
-                onChanged: (_) => setState(() {}),
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-                decoration: _compactDecoration(
-                  label: 'Selling Price *',
-                  prefixText: '${AppStrings.currency} ',
-                ),
-                validator: (v) {
-                  final parsed = double.tryParse(v?.trim() ?? '');
-                  if (parsed == null || parsed <= 0) {
-                    return 'Enter valid price.';
-                  }
-                  return null;
-                },
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        // Compact Automatic Estimated Margin Strip
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: hasPrices && margin > 0
-                ? AppColors.successLight
-                : (hasPrices && margin < 0
-                      ? AppColors.dangerLight
-                      : AppColors.background),
-            borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-            border: Border.all(
-              color: hasPrices && margin > 0
-                  ? AppColors.success.withValues(alpha: 0.25)
-                  : (hasPrices && margin < 0
-                        ? AppColors.danger.withValues(alpha: 0.3)
-                        : AppColors.cardBorder),
-            ),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Estimated Margin',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-              Text(
-                '${margin > 0 ? '+' : ''}${DashboardFormatters.currency(margin)} (${marginPct.toStringAsFixed(1)}%)',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: marginColor,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
+class _SearchableTaxonomyPickerState extends State<_SearchableTaxonomyPicker> {
+  final OverlayPortalController _overlayController = OverlayPortalController();
+  final LayerLink _layerLink = LayerLink();
+  final Object _tapRegionGroupId = Object();
+  final TextEditingController _searchCtrl = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
+
+  bool _isOpen = false;
+  bool _isHovered = false;
+  bool _openUpward = false;
+  double _menuWidth = 240.0;
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    _searchFocus.dispose();
+    super.dispose();
   }
 
-  // ---------------------------------------------------------------------------
-  // Section 8: Additional Details (Collapsed optional notes)
-  // ---------------------------------------------------------------------------
+  List<String> get _filteredOptions {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return widget.options;
+    return widget.options.where((o) => o.toLowerCase().contains(q)).toList();
+  }
 
-  Widget _buildAdditionalDetailsSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        InkWell(
-          onTap: () =>
-              setState(() => _showAdditionalDetails = !_showAdditionalDetails),
-          borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Row(
+  void _openMenu() {
+    final renderObj = context.findRenderObject();
+    if (renderObj is RenderBox && renderObj.hasSize) {
+      final topLeft = renderObj.localToGlobal(Offset.zero);
+      final size = renderObj.size;
+      final screenHeight = MediaQuery.of(context).size.height;
+      final spaceBelow = screenHeight - (topLeft.dy + size.height);
+      _openUpward = spaceBelow < 240 && topLeft.dy > spaceBelow;
+      _menuWidth = size.width < 220 ? 220.0 : size.width;
+    }
+
+    _query = '';
+    _searchCtrl.clear();
+    _overlayController.show();
+    setState(() => _isOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _isOpen) {
+        _searchFocus.requestFocus();
+      }
+    });
+  }
+
+  void _closeMenu() {
+    if (!_isOpen && !_overlayController.isShowing) return;
+    _searchFocus.unfocus();
+    if (_overlayController.isShowing) {
+      _overlayController.hide();
+    }
+    if (mounted && _isOpen) {
+      setState(() => _isOpen = false);
+    }
+  }
+
+  void _toggleMenu() {
+    if (_isOpen || _overlayController.isShowing) {
+      _closeMenu();
+    } else {
+      _openMenu();
+    }
+  }
+
+  Widget _buildOverlay(BuildContext overlayContext) {
+    final hasValue = widget.value != null && widget.value!.trim().isNotEmpty;
+    final filtered = _filteredOptions;
+
+    return Positioned(
+      left: 0,
+      top: 0,
+      width: _menuWidth,
+      child: CompositedTransformFollower(
+        link: _layerLink,
+        showWhenUnlinked: false,
+        targetAnchor: _openUpward ? Alignment.topLeft : Alignment.bottomLeft,
+        followerAnchor: _openUpward ? Alignment.bottomLeft : Alignment.topLeft,
+        offset: Offset(0, _openUpward ? -4 : 4),
+        child: TapRegion(
+          groupId: _tapRegionGroupId,
+          onTapOutside: (_) => _closeMenu(),
+          child: Material(
+            color: AppColors.surface,
+            surfaceTintColor: Colors.transparent,
+            elevation: 8,
+            shadowColor: AppColors.secondary.withValues(alpha: 0.16),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+              side: const BorderSide(color: AppColors.cardBorder),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(
-                  Icons.description_outlined,
-                  size: 16,
-                  color: AppColors.secondary,
-                ),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'Additional Details',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
+                // Search Field
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+                  child: TextField(
+                    controller: _searchCtrl,
+                    focusNode: _searchFocus,
+                    onChanged: (v) => setState(() => _query = v),
+                    style: const TextStyle(
+                      fontSize: 12.5,
                       color: AppColors.textPrimary,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: widget.searchHint,
+                      hintStyle: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textMuted,
+                      ),
+                      prefixIcon: const Icon(
+                        Icons.search_rounded,
+                        size: 16,
+                        color: AppColors.textMuted,
+                      ),
+                      prefixIconConstraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      isDense: true,
+                      filled: true,
+                      fillColor: AppColors.background,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 8,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(7),
+                        borderSide: const BorderSide(
+                          color: AppColors.cardBorder,
+                        ),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(7),
+                        borderSide: const BorderSide(
+                          color: AppColors.accent,
+                          width: 1.4,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-                Text(
-                  _showAdditionalDetails ? 'Hide' : 'Optional',
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: AppColors.textSecondary,
-                  ),
+
+                // Scrollable Options (SingleChildScrollView + Column — zero intrinsic deadlock)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 176),
+                  child: filtered.isEmpty
+                      ? const Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 14,
+                          ),
+                          child: Text(
+                            'No matching options',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                        )
+                      : SingleChildScrollView(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 2,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (widget.allowClear &&
+                                  hasValue &&
+                                  _query.isEmpty)
+                                _buildOptionRow(
+                                  label: 'None',
+                                  isSelected: false,
+                                  isMuted: true,
+                                  onTap: () {
+                                    _closeMenu();
+                                    widget.onChanged(null);
+                                  },
+                                ),
+                              ...filtered.map((opt) {
+                                final isSelected =
+                                    widget.value != null &&
+                                    widget.value!.toLowerCase() ==
+                                        opt.toLowerCase();
+                                return _buildOptionRow(
+                                  label: opt,
+                                  isSelected: isSelected,
+                                  onTap: () {
+                                    _closeMenu();
+                                    widget.onChanged(opt);
+                                  },
+                                );
+                              }),
+                            ],
+                          ),
+                        ),
                 ),
-                const SizedBox(width: 4),
-                Icon(
-                  _showAdditionalDetails
-                      ? Icons.keyboard_arrow_up_rounded
-                      : Icons.keyboard_arrow_down_rounded,
-                  size: 18,
-                  color: AppColors.textSecondary,
+
+                const Divider(height: 1, color: AppColors.cardBorder),
+
+                // Pinned Footer Actions (+ Add New & Manage)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 5,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          onTap: () {
+                            _closeMenu();
+                            widget.onAddNew();
+                          },
+                          borderRadius: BorderRadius.circular(6),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 6,
+                            ),
+                            child: Text(
+                              widget.addActionLabel,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.primary,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      ),
+                      InkWell(
+                        onTap: () {
+                          _closeMenu();
+                          widget.onManage();
+                        },
+                        borderRadius: BorderRadius.circular(6),
+                        child: Tooltip(
+                          message: widget.manageActionLabel,
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 6,
+                            ),
+                            child: Text(
+                              'Manage',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
         ),
-        if (_showAdditionalDetails) ...[
-          const SizedBox(height: 10),
-          TextFormField(
-            controller: _descController,
-            maxLines: 3,
-            style: const TextStyle(fontSize: 12.5),
-            decoration: _compactDecoration(
-              label: 'Notes (Optional)',
-              hint: 'Add supplier warranty notes or packaging details...',
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasValue = widget.value != null && widget.value!.trim().isNotEmpty;
+
+    return CompositedTransformTarget(
+      link: _layerLink,
+      child: TapRegion(
+        groupId: _tapRegionGroupId,
+        child: OverlayPortal(
+          controller: _overlayController,
+          overlayChildBuilder: _buildOverlay,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _isHovered = true),
+            onExit: (_) => setState(() => _isHovered = false),
+            child: GestureDetector(
+              onTap: _toggleMenu,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 140),
+                height: 41,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: widget.hasError
+                        ? AppColors.danger
+                        : (_isOpen
+                              ? AppColors.accent
+                              : (_isHovered
+                                    ? AppColors.borderStrong
+                                    : AppColors.cardBorder)),
+                    width: (_isOpen || widget.hasError) ? 1.5 : 1,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        hasValue ? widget.value! : widget.placeholder,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: hasValue
+                              ? FontWeight.w500
+                              : FontWeight.w400,
+                          color: hasValue
+                              ? AppColors.textPrimary
+                              : AppColors.textMuted,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    AnimatedRotation(
+                      turns: _isOpen ? 0.5 : 0.0,
+                      duration: const Duration(milliseconds: 140),
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 18,
+                        color: _isOpen
+                            ? AppColors.primary
+                            : AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
-        ],
-      ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOptionRow({
+    required String label,
+    required bool isSelected,
+    bool isMuted = false,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      hoverColor: AppColors.surfaceHover,
+      child: Container(
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: isSelected ? AppColors.primaryLight : Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                  color: isSelected
+                      ? AppColors.primary
+                      : (isMuted ? AppColors.textMuted : AppColors.textPrimary),
+                ),
+              ),
+            ),
+            if (isSelected)
+              const Icon(
+                Icons.check_rounded,
+                size: 14,
+                color: AppColors.primary,
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

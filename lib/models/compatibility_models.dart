@@ -126,6 +126,7 @@ class ProductSpecifications {
   final String? laptopSize;
   final String? interfaceType;
   final String? accessoryType;
+  final String? size;
 
   const ProductSpecifications({
     this.connectorType,
@@ -141,6 +142,7 @@ class ProductSpecifications {
     this.laptopSize,
     this.interfaceType,
     this.accessoryType,
+    this.size,
   });
 
   bool get isEmpty => nonEmptyEntries.isEmpty;
@@ -176,6 +178,9 @@ class ProductSpecifications {
     }
     if (color != null && color!.trim().isNotEmpty) {
       map['Color'] = color!.trim();
+    }
+    if (size != null && size!.trim().isNotEmpty) {
+      map['Size'] = size!.trim();
     }
     if (capacity != null && capacity!.trim().isNotEmpty) {
       map['Capacity'] = capacity!.trim();
@@ -216,6 +221,7 @@ class ProductSpecifications {
           'interface_type': interfaceType!.trim(),
         if (accessoryType != null && accessoryType!.trim().isNotEmpty)
           'accessory_type': accessoryType!.trim(),
+        if (size != null && size!.trim().isNotEmpty) 'size': size!.trim(),
       };
 
   String? toJsonString() {
@@ -244,18 +250,40 @@ class ProductSpecifications {
         laptopSize: decoded['laptop_size']?.toString(),
         interfaceType: decoded['interface_type']?.toString(),
         accessoryType: decoded['accessory_type']?.toString(),
+        size: decoded['size']?.toString(),
       );
     } catch (_) {
       return const ProductSpecifications();
     }
   }
 
-  /// Returns only the relevant specification keys for the selected accessory
+  static bool isClothingCategory(String? category) {
+    final c = (category ?? '').trim().toLowerCase();
+    if (c.isEmpty) return false;
+    return c.contains('cloth') ||
+        c.contains('apparel') ||
+        c.contains('garment') ||
+        c.contains('fashion') ||
+        c.contains('shirt') ||
+        c.contains('pant') ||
+        c.contains('jeans') ||
+        c.contains('dress') ||
+        c.contains('jacket') ||
+        c.contains('kurta') ||
+        c.contains('shoe') ||
+        c.contains('footwear') ||
+        c.contains('wear');
+  }
+
+  /// Returns only the relevant specification keys for the selected product
   /// category so users never see irrelevant specification fields.
   static List<String> relevantKeysForCategory(String? category) {
     final c = (category ?? '').trim().toLowerCase();
     if (c.isEmpty) return const [];
 
+    if (isClothingCategory(c)) {
+      return const ['size', 'color', 'material'];
+    }
     if (c.contains('laptop') && c.contains('charger')) {
       return const ['connector_type', 'wattage'];
     }

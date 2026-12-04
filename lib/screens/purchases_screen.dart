@@ -11,14 +11,14 @@ import '../models/purchase_model.dart';
 import '../models/supplier_model.dart';
 import '../utils/constants.dart';
 import '../widgets/app_shell.dart';
-import '../widgets/dashboard/common/erp_empty_state.dart';
+import '../widgets/dashboard/common/custom_date_range_dialog.dart';
 import '../widgets/responsive_scaffold.dart';
 
 class PurchasesScreen extends StatefulWidget {
   const PurchasesScreen({super.key});
 
   @override
-  _PurchasesScreenState createState() => _PurchasesScreenState();
+  State<PurchasesScreen> createState() => _PurchasesScreenState();
 }
 
 class _PurchasesScreenState extends State<PurchasesScreen>
@@ -28,7 +28,11 @@ class _PurchasesScreenState extends State<PurchasesScreen>
 
   @override
   void onShellTabRefreshed() => _loadData(showFullLoader: false);
+
   static final DateFormat _dateFmt = DateFormat('dd MMM yyyy');
+  static final DateFormat _shortDateFmt = DateFormat('dd MMM');
+  static final DateFormat _shortDateYearFmt = DateFormat('dd MMM yy');
+  static final DateFormat _monthNameFmt = DateFormat('MMMM');
   static final List<TextInputFormatter> _intFormatters = [
     FilteringTextInputFormatter.digitsOnly,
   ];
@@ -40,17 +44,36 @@ class _PurchasesScreenState extends State<PurchasesScreen>
   final SupplierRepository _supplierRepo = SupplierRepository();
   final ProductRepository _productRepo = ProductRepository();
 
+  final TextEditingController _purchaseSearchController =
+      TextEditingController();
+  final TextEditingController _supplierSearchController =
+      TextEditingController();
+
   late TabController _tabController;
 
   List<Purchase> _purchases = [];
+  List<Purchase> _filteredPurchases = [];
   List<PurchaseReturn> _purchaseReturns = [];
   Map<int, double> _returnedAmountByPurchaseId = {};
   List<Supplier> _suppliers = [];
+  List<Supplier> _filteredSuppliers = [];
   List<Product> _products = [];
+
+  // Purchases tab filters
+  String _purchaseSearchQuery = '';
+  String _selectedDateFilter = 'all'; // today, week, month, all, custom
+  DateTimeRange? _customDateRange;
+  String _selectedStatusFilter =
+      'All Statuses'; // All Statuses, Paid, Partial, Due, Returned
+
+  // Suppliers tab search
+  String _supplierSearchQuery = '';
 
   bool _isLoading = true;
   double _totalSupplierBalance = 0.0;
   double _totalPurchasesAmount = 0.0;
+  double _thisMonthPurchasesAmount = 0.0;
+  int _thisMonthPurchasesCount = 0;
 
   @override
   void initState() {
@@ -61,8 +84,32 @@ class _PurchasesScreenState extends State<PurchasesScreen>
 
   @override
   void dispose() {
+    _purchaseSearchController.dispose();
+    _supplierSearchController.dispose();
     _tabController.dispose();
     super.dispose();
+  }
+
+  bool get _hasActivePurchaseFilters =>
+      _purchaseSearchQuery.isNotEmpty ||
+      _selectedDateFilter != 'all' ||
+      _selectedStatusFilter != 'All Statuses';
+
+  bool get _hasActiveSupplierFilters => _supplierSearchQuery.isNotEmpty;
+
+  void _resetPurchaseFilters() {
+    _purchaseSearchController.clear();
+    _purchaseSearchQuery = '';
+    _selectedDateFilter = 'all';
+    _customDateRange = null;
+    _selectedStatusFilter = 'All Statuses';
+    _applyFilters();
+  }
+
+  void _resetSupplierFilters() {
+    _supplierSearchController.clear();
+    _supplierSearchQuery = '';
+    _applyFilters();
   }
 
   Future<void> _loadData({bool showFullLoader = false}) async {
@@ -95,16 +142,29 @@ class _PurchasesScreenState extends State<PurchasesScreen>
         }
       }
 
-      setState(() {
-        _purchases = purchases;
-        _purchaseReturns = returns;
-        _returnedAmountByPurchaseId = returnedMap;
-        _suppliers = suppliers;
-        _products = products;
-        _totalSupplierBalance = totalBalance;
-        _totalPurchasesAmount = totalPurchases;
-        _isLoading = false;
-      });
+      final now = DateTime.now();
+      double monthTotal = 0.0;
+      int monthCount = 0;
+      for (final po in purchases) {
+        if (po.purchaseDate.year == now.year &&
+            po.purchaseDate.month == now.month) {
+          monthTotal += po.totalAmount;
+          monthCount++;
+        }
+      }
+
+      _purchases = purchases;
+      _purchaseReturns = returns;
+      _returnedAmountByPurchaseId = returnedMap;
+      _suppliers = suppliers;
+      _products = products;
+      _totalSupplierBalance = totalBalance;
+      _totalPurchasesAmount = totalPurchases;
+      _thisMonthPurchasesAmount = monthTotal;
+      _thisMonthPurchasesCount = monthCount;
+      _isLoading = false;
+
+      _applyFilters();
     } catch (e) {
       debugPrint('Error loading purchases data: $e');
       if (mounted) {
@@ -128,9 +188,149 @@ class _PurchasesScreenState extends State<PurchasesScreen>
     return ret > 0 && !_isFullyReturned(po);
   }
 
-  int get _pendingOrdersCount => _purchases
-      .where((po) => po.dueAmount > 0 && !_isFullyReturned(po))
-      .length;
+  String _purchaseStatusLabel(Purchase po) {
+    if (_isFullyReturned(po)) return 'Returned';
+    if (_isPartiallyReturned(po)) return 'Partial Return';
+    if (po.dueAmount <= 0) return 'Paid';
+    if (po.paidAmount > 0) return 'Partial';
+    return 'Due';
+  }
+
+  String _formatPaymentMethod(String method) {
+    final normalized = method.trim().toLowerCase();
+    if (normalized == 'bank' || normalized == 'bank transfer') {
+      return 'Bank Transfer';
+    }
+    if (normalized.isEmpty) return 'Cash';
+    return method.trim();
+  }
+
+  bool _matchesSelectedDateRange(DateTime date, DateTime now) {
+    if (_selectedDateFilter == 'today') {
+      return date.year == now.year &&
+          date.month == now.month &&
+          date.day == now.day;
+    }
+    if (_selectedDateFilter == 'week') {
+      final todayStart = DateTime(now.year, now.month, now.day);
+      final sevenDaysAgo = todayStart.subtract(const Duration(days: 6));
+      return !date.isBefore(sevenDaysAgo);
+    }
+    if (_selectedDateFilter == 'month') {
+      return date.year == now.year && date.month == now.month;
+    }
+    if (_selectedDateFilter == 'custom' && _customDateRange != null) {
+      final rangeStart = DateTime(
+        _customDateRange!.start.year,
+        _customDateRange!.start.month,
+        _customDateRange!.start.day,
+      );
+      final rangeEndExclusive = DateTime(
+        _customDateRange!.end.year,
+        _customDateRange!.end.month,
+        _customDateRange!.end.day,
+      ).add(const Duration(days: 1));
+      return !date.isBefore(rangeStart) && date.isBefore(rangeEndExclusive);
+    }
+    return true;
+  }
+
+  String _customRangeLabel() {
+    final range = _customDateRange;
+    if (range == null) return 'Custom Range';
+    final sameYear = range.start.year == range.end.year;
+    final sameDay =
+        sameYear &&
+        range.start.month == range.end.month &&
+        range.start.day == range.end.day;
+    if (sameDay) return _shortDateYearFmt.format(range.start);
+    if (sameYear && range.start.year == DateTime.now().year) {
+      return '${_shortDateFmt.format(range.start)} – ${_shortDateFmt.format(range.end)}';
+    }
+    return '${_shortDateYearFmt.format(range.start)} – ${_shortDateYearFmt.format(range.end)}';
+  }
+
+  Future<void> _pickCustomDateRange() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final initialRange =
+        _customDateRange ??
+        DateTimeRange(
+          start: today.subtract(const Duration(days: 29)),
+          end: today,
+        );
+
+    final picked = await CustomDateRangeDialog.show(
+      context,
+      firstDate: DateTime(2020, 1, 1),
+      lastDate: today,
+      initialRange: initialRange,
+    );
+
+    if (picked != null && mounted) {
+      _customDateRange = picked;
+      _selectedDateFilter = 'custom';
+      _applyFilters();
+    }
+  }
+
+  void _applyFilters() {
+    final now = DateTime.now();
+    final pq = _purchaseSearchQuery.trim().toLowerCase();
+    final sq = _supplierSearchQuery.trim().toLowerCase();
+    final sqDigits = sq.replaceAll(RegExp(r'\D'), '');
+
+    final filteredPurchases = _purchases.where((po) {
+      if (!_matchesSelectedDateRange(po.purchaseDate, now)) {
+        return false;
+      }
+
+      if (_selectedStatusFilter != 'All Statuses') {
+        final status = _purchaseStatusLabel(po);
+        if (_selectedStatusFilter == 'Returned') {
+          if (status != 'Returned' && status != 'Partial Return') {
+            return false;
+          }
+        } else if (status != _selectedStatusFilter) {
+          return false;
+        }
+      }
+
+      if (pq.isNotEmpty) {
+        final matchesItems = po.items.any(
+          (it) =>
+              it.productName.toLowerCase().contains(pq) ||
+              (it.sku?.toLowerCase().contains(pq) ?? false),
+        );
+        final matches =
+            po.invoiceNo.toLowerCase().contains(pq) ||
+            po.supplierName.toLowerCase().contains(pq) ||
+            matchesItems;
+        if (!matches) return false;
+      }
+
+      return true;
+    }).toList();
+
+    final filteredSuppliers = _suppliers.where((sup) {
+      if (sq.isEmpty) return true;
+      final phone = (sup.phone ?? '').toLowerCase();
+      final phoneDigits = phone.replaceAll(RegExp(r'\D'), '');
+      final matchesPhoneDigits =
+          sqDigits.length >= 3 && phoneDigits.contains(sqDigits);
+      return sup.name.toLowerCase().contains(sq) ||
+          (sup.company?.toLowerCase().contains(sq) ?? false) ||
+          phone.contains(sq) ||
+          matchesPhoneDigits ||
+          (sup.email?.toLowerCase().contains(sq) ?? false) ||
+          (sup.address?.toLowerCase().contains(sq) ?? false);
+    }).toList();
+
+    setState(() {
+      _filteredPurchases = filteredPurchases;
+      _filteredSuppliers = filteredSuppliers;
+    });
+  }
 
   List<Purchase> _purchasesForSupplier(Supplier supplier) {
     return _purchases.where((po) {
@@ -850,7 +1050,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                             initialValue: selectedProduct,
                             isExpanded: true,
                             decoration: const InputDecoration(
-                              labelText: 'Product / Accessory *',
+                              labelText: 'Product *',
                               isDense: true,
                             ),
                             items: _products
@@ -1446,11 +1646,12 @@ class _PurchasesScreenState extends State<PurchasesScreen>
   // ---------------------------------------------------------------------------
 
   Widget _buildPageHeader(BuildContext context) {
-    final bool isWide = MediaQuery.of(context).size.width >= 900;
+    final bool isWide = MediaQuery.sizeOf(context).width >= 900;
+    final AppShellScope? shell = AppShellScope.maybeOf(context);
 
     return Container(
       height: 68,
-      padding: EdgeInsets.symmetric(horizontal: isWide ? 24 : 14),
+      padding: EdgeInsets.symmetric(horizontal: isWide ? 24 : 16),
       decoration: const BoxDecoration(
         color: AppColors.surface,
         border: Border(
@@ -1466,7 +1667,13 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                 color: AppColors.textPrimary,
               ),
               tooltip: 'Open Navigation',
-              onPressed: () => Scaffold.maybeOf(context)?.openDrawer(),
+              onPressed: () {
+                if (shell != null) {
+                  shell.openDrawer();
+                } else {
+                  Scaffold.maybeOf(context)?.openDrawer();
+                }
+              },
             ),
             const SizedBox(width: 4),
           ],
@@ -1478,19 +1685,19 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                 Text(
                   'Purchases & Suppliers',
                   style: TextStyle(
-                    fontSize: 17,
+                    fontSize: 17.5,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                    letterSpacing: -0.2,
+                    color: AppColors.secondary,
+                    letterSpacing: -0.25,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                SizedBox(height: 1),
+                SizedBox(height: 1.5),
                 Text(
-                  'Record incoming accessory stock, supplier accounts and payables.',
+                  'Track incoming stock, supplier details, and payments.',
                   style: TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 12,
                     color: AppColors.textSecondary,
                   ),
                   maxLines: 1,
@@ -1506,6 +1713,8 @@ class _PurchasesScreenState extends State<PurchasesScreen>
 
   @override
   Widget build(BuildContext context) {
+    final currentMonthName = _monthNameFmt.format(DateTime.now());
+
     return ResponsiveScaffold(
       title: 'Purchases & Suppliers',
       currentRoute: '/purchases',
@@ -1516,21 +1725,22 @@ class _PurchasesScreenState extends State<PurchasesScreen>
               child: CircularProgressIndicator(color: AppColors.primary),
             )
           : Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
               child: Column(
                 children: [
-                  // 1. Four Clean Summary Cards
+                  // 1. Four Clean, Equal-Height KPI Cards
                   LayoutBuilder(
                     builder: (context, constraints) {
                       final cards = [
                         _buildSummaryCard(
-                          label: 'Total Purchase Amount',
+                          label: 'Total Purchases',
                           value: DashboardFormatters.currency(
                             _totalPurchasesAmount,
                           ),
                           subtitle:
                               '${_purchases.length} purchase${_purchases.length == 1 ? '' : 's'} recorded',
-                          color: AppColors.primary,
+                          valueColor: AppColors.secondary,
+                          iconColor: AppColors.primary,
                           iconBg: AppColors.primaryLight,
                           icon: Icons.shopping_bag_outlined,
                         ),
@@ -1540,9 +1750,12 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                             _totalSupplierBalance,
                           ),
                           subtitle: _totalSupplierBalance > 0
-                              ? 'Unpaid balance owed to suppliers'
-                              : 'All supplier accounts settled',
-                          color: _totalSupplierBalance > 0
+                              ? 'Unpaid amount owed to suppliers'
+                              : 'All supplier balances settled',
+                          valueColor: _totalSupplierBalance > 0
+                              ? AppColors.danger
+                              : AppColors.secondary,
+                          iconColor: _totalSupplierBalance > 0
                               ? AppColors.danger
                               : AppColors.success,
                           iconBg: _totalSupplierBalance > 0
@@ -1553,54 +1766,65 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                         _buildSummaryCard(
                           label: 'Total Suppliers',
                           value: '${_suppliers.length}',
-                          subtitle: 'Active vendor accounts',
-                          color: AppColors.secondary,
+                          subtitle: _suppliers.length == 1
+                              ? 'Registered supplier'
+                              : 'Registered suppliers',
+                          valueColor: AppColors.secondary,
+                          iconColor: AppColors.secondary,
                           iconBg: AppColors.surfaceSubtle,
                           icon: Icons.business_outlined,
                         ),
                         _buildSummaryCard(
-                          label: 'Pending Orders',
-                          value: '$_pendingOrdersCount',
-                          subtitle: _pendingOrdersCount > 0
-                              ? 'Purchases with remaining balance'
-                              : 'No pending balances',
-                          color: _pendingOrdersCount > 0
-                              ? AppColors.warning
-                              : AppColors.success,
-                          iconBg: _pendingOrdersCount > 0
-                              ? AppColors.warningLight
-                              : AppColors.successLight,
-                          icon: Icons.pending_actions_outlined,
+                          label: 'Purchases This Month',
+                          value: DashboardFormatters.currency(
+                            _thisMonthPurchasesAmount,
+                          ),
+                          subtitle: _thisMonthPurchasesCount > 0
+                              ? '$_thisMonthPurchasesCount order${_thisMonthPurchasesCount == 1 ? '' : 's'} in $currentMonthName'
+                              : 'No purchases in $currentMonthName',
+                          valueColor: AppColors.secondary,
+                          iconColor: AppColors.primary,
+                          iconBg: AppColors.primaryLight,
+                          icon: Icons.calendar_month_outlined,
                         ),
                       ];
 
-                      if (constraints.maxWidth >= 720) {
-                        return Row(
-                          children: [
-                            for (int i = 0; i < cards.length; i++) ...[
-                              Expanded(child: cards[i]),
-                              if (i < cards.length - 1)
-                                const SizedBox(width: 12),
+                      if (constraints.maxWidth >= 780) {
+                        return IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (int i = 0; i < cards.length; i++) ...[
+                                Expanded(child: cards[i]),
+                                if (i < cards.length - 1)
+                                  const SizedBox(width: 12),
+                              ],
                             ],
-                          ],
+                          ),
                         );
                       }
                       return Column(
                         children: [
-                          Row(
-                            children: [
-                              Expanded(child: cards[0]),
-                              const SizedBox(width: 10),
-                              Expanded(child: cards[1]),
-                            ],
+                          IntrinsicHeight(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(child: cards[0]),
+                                const SizedBox(width: 10),
+                                Expanded(child: cards[1]),
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Expanded(child: cards[2]),
-                              const SizedBox(width: 10),
-                              Expanded(child: cards[3]),
-                            ],
+                          IntrinsicHeight(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(child: cards[2]),
+                                const SizedBox(width: 10),
+                                Expanded(child: cards[3]),
+                              ],
+                            ),
                           ),
                         ],
                       );
@@ -1609,7 +1833,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
 
                   const SizedBox(height: 14),
 
-                  // 2. Navigation Tabs + Tab Content Card
+                  // 2. Two Existing Tabs (Purchases & Suppliers)
                   Expanded(
                     child: Container(
                       decoration: AppTheme.cardDecoration(),
@@ -1689,62 +1913,99 @@ class _PurchasesScreenState extends State<PurchasesScreen>
     required String label,
     required String value,
     required String subtitle,
-    required Color color,
+    required Color valueColor,
+    required Color iconColor,
     required Color iconBg,
     required IconData icon,
   }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
       decoration: AppTheme.cardDecoration(),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: iconBg,
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            ),
-            child: Icon(icon, color: color, size: 18),
-          ),
-          const SizedBox(width: 11),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
+          Row(
+            children: [
+              Expanded(
+                child: Text(
                   label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: AppColors.textSecondary,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  style: TextStyle(
-                    fontSize: 17.5,
-                    fontWeight: FontWeight.w800,
-                    color: color,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(width: 8),
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                 ),
-                const SizedBox(height: 1),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    color: AppColors.textMuted,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
+                child: Icon(icon, color: iconColor, size: 16),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              color: valueColor,
+              letterSpacing: -0.3,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStatusPill({
+    required String label,
+    required Color fg,
+    required Color bg,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 5.5,
+            height: 5.5,
+            decoration: BoxDecoration(color: fg, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: fg,
+              ),
             ),
           ),
         ],
@@ -1753,85 +2014,300 @@ class _PurchasesScreenState extends State<PurchasesScreen>
   }
 
   // ---------------------------------------------------------------------------
-  // 3. Purchases Tab (Purchase History Table + Compact Empty State)
+  // 3. Purchases Tab (History Header, Search & Filters, Table & Empty States)
   // ---------------------------------------------------------------------------
 
   Widget _buildPurchaseStatusBadge(Purchase po) {
-    final bool fullyReturned = _isFullyReturned(po);
-    final bool partiallyReturned = _isPartiallyReturned(po);
-
-    String label;
-    Color fg;
-    Color bg;
-
-    if (fullyReturned) {
-      label = 'Returned';
-      fg = AppColors.danger;
-      bg = AppColors.dangerLight;
-    } else if (partiallyReturned) {
-      label = 'Partial Return';
-      fg = AppColors.warning;
-      bg = AppColors.warningLight;
-    } else if (po.dueAmount <= 0) {
-      label = 'Received';
-      fg = AppColors.success;
-      bg = AppColors.successLight;
-    } else if (po.paidAmount > 0) {
-      label = 'Partial';
-      fg = AppColors.warning;
-      bg = AppColors.warningLight;
-    } else {
-      label = 'Pending';
-      fg = AppColors.danger;
-      bg = AppColors.dangerLight;
+    final label = _purchaseStatusLabel(po);
+    switch (label) {
+      case 'Returned':
+      case 'Due':
+        return _buildStatusPill(
+          label: label,
+          fg: AppColors.danger,
+          bg: AppColors.dangerLight,
+        );
+      case 'Partial Return':
+      case 'Partial':
+        return _buildStatusPill(
+          label: label,
+          fg: AppColors.warning,
+          bg: AppColors.warningLight,
+        );
+      default:
+        return _buildStatusPill(
+          label: label,
+          fg: AppColors.success,
+          bg: AppColors.successLight,
+        );
     }
+  }
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 10.5,
-          fontWeight: FontWeight.w700,
-          color: fg,
+  Widget _buildDateSegmentItem(String key, String label) {
+    final active = _selectedDateFilter == key;
+    return InkWell(
+      onTap: () {
+        _selectedDateFilter = key;
+        if (key != 'custom') {
+          _customDateRange = null;
+        }
+        _applyFilters();
+      },
+      borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: active ? AppColors.secondary : Colors.transparent,
+          borderRadius: BorderRadius.circular(AppTheme.radiusSm),
         ),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+            color: active ? Colors.white : AppColors.textSecondary,
+          ),
+        ),
       ),
     );
   }
 
-  Widget _buildPurchasesTab() {
-    return Column(
-      children: [
-        // Section Header Bar
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-          decoration: const BoxDecoration(
-            color: AppColors.surface,
-            border: Border(bottom: BorderSide(color: AppColors.cardBorder)),
+  Widget _buildCustomDateButton() {
+    final active = _selectedDateFilter == 'custom' && _customDateRange != null;
+    return InkWell(
+      onTap: _pickCustomDateRange,
+      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: active ? AppColors.primaryLight : AppColors.background,
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          border: Border.all(
+            color: active ? AppColors.primary : AppColors.cardBorder,
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Purchase History',
-                    style: AppTheme.cardTitleStyle,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.calendar_today_outlined,
+              size: 13.5,
+              color: active ? AppColors.primaryDark : AppColors.textSecondary,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              _customRangeLabel(),
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                color: active ? AppColors.primaryDark : AppColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPurchasesUnifiedToolbar() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        border: Border(bottom: BorderSide(color: AppColors.cardBorder)),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final searchField = SizedBox(
+            height: 36,
+            child: TextField(
+              controller: _purchaseSearchController,
+              textAlignVertical: TextAlignVertical.center,
+              onChanged: (val) {
+                _purchaseSearchQuery = val;
+                _applyFilters();
+              },
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 12.5,
+              ),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText:
+                    'Search by purchase number, supplier name or product...',
+                hintStyle: const TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.textMuted,
+                ),
+                prefixIcon: const Icon(
+                  Icons.search_rounded,
+                  size: 17,
+                  color: AppColors.textMuted,
+                ),
+                prefixIconConstraints: const BoxConstraints(
+                  minWidth: 36,
+                  minHeight: 36,
+                ),
+                suffixIcon: _purchaseSearchQuery.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 15),
+                        tooltip: 'Clear search',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        onPressed: () {
+                          _purchaseSearchController.clear();
+                          _purchaseSearchQuery = '';
+                          _applyFilters();
+                        },
+                      )
+                    : null,
+                filled: true,
+                fillColor: AppColors.background,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 0,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  borderSide: const BorderSide(color: AppColors.cardBorder),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  borderSide: const BorderSide(color: AppColors.cardBorder),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  borderSide: const BorderSide(
+                    color: AppColors.primary,
+                    width: 1.4,
                   ),
-                  if (_purchaseReturns.isNotEmpty)
-                    Text(
-                      '${_purchaseReturns.length} supplier return${_purchaseReturns.length == 1 ? '' : 's'} recorded',
-                      style: AppTheme.cardSubtitleStyle,
+                ),
+              ),
+            ),
+          );
+
+          final statusControl = _PurchasesFilterDropdown(
+            value: _selectedStatusFilter,
+            options: const [
+              'All Statuses',
+              'Paid',
+              'Partial',
+              'Due',
+              'Returned',
+            ],
+            onChanged: (v) {
+              _selectedStatusFilter = v;
+              _applyFilters();
+            },
+          );
+
+          final dateSegment = Container(
+            height: 36,
+            padding: const EdgeInsets.all(2.5),
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              border: Border.all(color: AppColors.cardBorder),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildDateSegmentItem('today', 'Today'),
+                const SizedBox(width: 2),
+                _buildDateSegmentItem('week', '7 Days'),
+                const SizedBox(width: 2),
+                _buildDateSegmentItem('month', 'This Month'),
+                const SizedBox(width: 2),
+                _buildDateSegmentItem('all', 'All Time'),
+              ],
+            ),
+          );
+
+          final customDateChip = _buildCustomDateButton();
+
+          final resetButton = InkWell(
+            onTap: _resetPurchaseFilters,
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            child: Container(
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: AppColors.primaryLight.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                border: Border.all(
+                  color: AppColors.primary.withValues(alpha: 0.25),
+                ),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.refresh_rounded,
+                    size: 13.5,
+                    color: AppColors.primaryDark,
+                  ),
+                  SizedBox(width: 5),
+                  Text(
+                    'Clear',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.primaryDark,
                     ),
+                  ),
                 ],
               ),
+            ),
+          );
+
+          final countPill = Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceSubtle,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              'Showing ${_filteredPurchases.length} of ${_purchases.length}',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textSecondary,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          );
+
+          final headerRow = Row(
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text(
+                      'Purchase History',
+                      style: AppTheme.cardTitleStyle,
+                    ),
+                    countPill,
+                    if (_purchaseReturns.isNotEmpty)
+                      Text(
+                        '• ${_purchaseReturns.length} return${_purchaseReturns.length == 1 ? '' : 's'}',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
               ElevatedButton.icon(
                 onPressed: _openCreatePurchaseDialog,
                 icon: const Icon(Icons.add_rounded, size: 16),
@@ -1844,47 +2320,196 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                     horizontal: 14,
                     vertical: 9,
                   ),
-                  minimumSize: const Size(0, 34),
+                  minimumSize: const Size(0, 36),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  ),
                 ),
               ),
             ],
-          ),
-        ),
+          );
 
-        Expanded(
-          child: _purchases.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 420),
-                      child: ErpEmptyState(
-                        icon: Icons.shopping_bag_outlined,
-                        title: 'No purchases recorded yet',
-                        description:
-                            'Create your first purchase to record incoming stock.',
-                        actionLabel: 'Create First Purchase',
-                        onAction: _openCreatePurchaseDialog,
+          // Single crisp filter bar on desktop (>= 860px)
+          if (constraints.maxWidth >= 860) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                headerRow,
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(child: searchField),
+                    const SizedBox(width: 8),
+                    dateSegment,
+                    const SizedBox(width: 8),
+                    customDateChip,
+                    const SizedBox(width: 8),
+                    SizedBox(width: 138, child: statusControl),
+                    if (_hasActivePurchaseFilters) ...[
+                      const SizedBox(width: 8),
+                      resetButton,
+                    ],
+                  ],
+                ),
+              ],
+            );
+          }
+
+          // Balanced 2-row filter fallback on smaller desktop / narrow widths
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              headerRow,
+              const SizedBox(height: 10),
+              if (constraints.maxWidth >= 520)
+                Row(
+                  children: [
+                    Expanded(child: searchField),
+                    const SizedBox(width: 8),
+                    SizedBox(width: 144, child: statusControl),
+                  ],
+                )
+              else ...[
+                searchField,
+                const SizedBox(height: 8),
+                statusControl,
+              ],
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          dateSegment,
+                          const SizedBox(width: 8),
+                          customDateChip,
+                        ],
                       ),
                     ),
                   ),
+                  if (_hasActivePurchaseFilters) ...[
+                    const SizedBox(width: 8),
+                    resetButton,
+                  ],
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildCompactEmptyState({
+    required IconData icon,
+    required String title,
+    required String description,
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+                  border: Border.all(color: AppColors.cardBorder),
+                ),
+                child: Icon(icon, size: 22, color: AppColors.textSecondary),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.secondary,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                description,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.textSecondary,
+                  height: 1.4,
+                ),
+              ),
+              if (actionLabel != null && onAction != null) ...[
+                const SizedBox(height: 14),
+                OutlinedButton.icon(
+                  onPressed: onAction,
+                  icon: const Icon(Icons.refresh_rounded, size: 15),
+                  label: Text(actionLabel),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primaryDark,
+                    side: const BorderSide(color: AppColors.cardBorder),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    minimumSize: const Size(0, 34),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPurchasesTab() {
+    return Column(
+      children: [
+        // Unified Purchase History Header + Search & Filters Toolbar
+        _buildPurchasesUnifiedToolbar(),
+
+        Expanded(
+          child: _purchases.isEmpty
+              ? _buildCompactEmptyState(
+                  icon: Icons.shopping_bag_outlined,
+                  title: 'No Purchases Recorded Yet',
+                  description:
+                      'Your purchase records will appear here once you add your first purchase.',
+                )
+              : _filteredPurchases.isEmpty
+              ? _buildCompactEmptyState(
+                  icon: Icons.search_off_rounded,
+                  title: 'No Matching Records Found',
+                  description:
+                      'Try adjusting your search or selected filters.',
+                  actionLabel: 'Clear Filters',
+                  onAction: _resetPurchaseFilters,
                 )
               : LayoutBuilder(
                   builder: (context, constraints) {
-                    final double tableWidth = constraints.maxWidth > 1040
+                    final double tableWidth = constraints.maxWidth > 1060
                         ? constraints.maxWidth
-                        : 1040;
+                        : 1060;
                     return SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: SizedBox(
                         width: tableWidth,
                         child: Column(
                           children: [
-                            // 9-Column Table Header
+                            // 9-Column Desktop Table Header
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 16,
-                                vertical: 9,
+                                vertical: 10,
                               ),
                               color: AppColors.background,
                               child: const Row(
@@ -1892,7 +2517,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                                   Expanded(
                                     flex: 14,
                                     child: Text(
-                                      'PURCHASE ID',
+                                      'PURCHASE NO.',
                                       style: AppTheme.tableHeaderStyle,
                                     ),
                                   ),
@@ -1918,9 +2543,9 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                                     ),
                                   ),
                                   Expanded(
-                                    flex: 11,
+                                    flex: 10,
                                     child: Text(
-                                      'TOTAL AMOUNT',
+                                      'TOTAL',
                                       textAlign: TextAlign.right,
                                       style: AppTheme.tableHeaderStyle,
                                     ),
@@ -1936,13 +2561,13 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                                   Expanded(
                                     flex: 10,
                                     child: Text(
-                                      'BALANCE',
+                                      'DUE',
                                       textAlign: TextAlign.right,
                                       style: AppTheme.tableHeaderStyle,
                                     ),
                                   ),
                                   Expanded(
-                                    flex: 11,
+                                    flex: 12,
                                     child: Text(
                                       'STATUS',
                                       textAlign: TextAlign.center,
@@ -1966,13 +2591,13 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                             ),
                             Expanded(
                               child: ListView.separated(
-                                itemCount: _purchases.length,
+                                itemCount: _filteredPurchases.length,
                                 separatorBuilder: (_, __) => const Divider(
                                   height: 1,
                                   color: AppColors.cardBorder,
                                 ),
                                 itemBuilder: (context, idx) =>
-                                    _buildPurchaseRow(_purchases[idx]),
+                                    _buildPurchaseRow(_filteredPurchases[idx]),
                               ),
                             ),
                           ],
@@ -1998,35 +2623,43 @@ class _PurchasesScreenState extends State<PurchasesScreen>
     return InkWell(
       onTap: () => _showPurchaseDetailDialog(po),
       hoverColor: AppColors.surfaceHover,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Container(
+        color: fullyReturned
+            ? AppColors.dangerLight.withValues(alpha: 0.2)
+            : Colors.transparent,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
         child: Row(
           children: [
-            // Purchase ID
+            // Purchase No.
             Expanded(
               flex: 14,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    po.invoiceNo,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary,
-                      fontFeatures: [FontFeature.tabularFigures()],
+              child: Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      po.invoiceNo,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.secondary,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  Text(
-                    po.paymentMethod,
-                    style: const TextStyle(
-                      fontSize: 10.5,
-                      color: AppColors.textMuted,
+                    Text(
+                      _formatPaymentMethod(po.paymentMethod),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textMuted,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
             // Supplier
@@ -2049,12 +2682,17 @@ class _PurchasesScreenState extends State<PurchasesScreen>
             // Date
             Expanded(
               flex: 12,
-              child: Text(
-                _dateFmt.format(po.purchaseDate),
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
-                  fontFeatures: [FontFeature.tabularFigures()],
+              child: Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Text(
+                  _dateFmt.format(po.purchaseDate),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ),
@@ -2070,6 +2708,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                       itemSummary,
                       style: const TextStyle(
                         fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
                         color: AppColors.textPrimary,
                       ),
                       maxLines: 1,
@@ -2079,17 +2718,17 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                       Text(
                         '$totalUnits unit${totalUnits == 1 ? '' : 's'}',
                         style: const TextStyle(
-                          fontSize: 10.5,
-                          color: AppColors.textSecondary,
+                          fontSize: 11,
+                          color: AppColors.textMuted,
                         ),
                       ),
                   ],
                 ),
               ),
             ),
-            // Total Amount
+            // Total
             Expanded(
-              flex: 11,
+              flex: 10,
               child: Text(
                 DashboardFormatters.currency(po.totalAmount),
                 textAlign: TextAlign.right,
@@ -2098,7 +2737,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                   fontWeight: FontWeight.w700,
                   color: fullyReturned
                       ? AppColors.textMuted
-                      : AppColors.textPrimary,
+                      : AppColors.secondary,
                   decoration: fullyReturned ? TextDecoration.lineThrough : null,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
@@ -2112,16 +2751,19 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                 textAlign: TextAlign.right,
                 style: const TextStyle(
                   fontSize: 12,
+                  fontWeight: FontWeight.w600,
                   color: AppColors.textSecondary,
                   fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),
             ),
-            // Balance
+            // Due
             Expanded(
               flex: 10,
               child: Text(
-                DashboardFormatters.currency(po.dueAmount),
+                fullyReturned
+                    ? DashboardFormatters.currency(0)
+                    : DashboardFormatters.currency(po.dueAmount),
                 textAlign: TextAlign.right,
                 style: TextStyle(
                   fontSize: 12.5,
@@ -2137,10 +2779,10 @@ class _PurchasesScreenState extends State<PurchasesScreen>
             ),
             // Status
             Expanded(
-              flex: 11,
+              flex: 12,
               child: Center(child: _buildPurchaseStatusBadge(po)),
             ),
-            // Actions
+            // Actions (existing supported actions: View & Return)
             SizedBox(
               width: 78,
               child: Row(
@@ -2152,7 +2794,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                       size: 17,
                       color: AppColors.textSecondary,
                     ),
-                    tooltip: 'View purchase details',
+                    tooltip: 'View details',
                     visualDensity: VisualDensity.compact,
                     onPressed: () => _showPurchaseDetailDialog(po),
                   ),
@@ -2163,7 +2805,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                         size: 17,
                         color: AppColors.danger,
                       ),
-                      tooltip: 'Return purchase to supplier',
+                      tooltip: 'Return purchase',
                       visualDensity: VisualDensity.compact,
                       onPressed: () => _openPurchaseReturnDialog(po),
                     ),
@@ -2177,23 +2819,109 @@ class _PurchasesScreenState extends State<PurchasesScreen>
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Suppliers Tab (Clean 6-Column Supplier Table)
+  // 4. Suppliers Tab (Supplier Directory Header, Search, Table & Empty States)
   // ---------------------------------------------------------------------------
 
   Widget _buildSuppliersTab() {
     return Column(
       children: [
+        // Unified Supplier Directory Header + Search Toolbar
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
           decoration: const BoxDecoration(
             color: AppColors.surface,
             border: Border(bottom: BorderSide(color: AppColors.cardBorder)),
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text('Suppliers', style: AppTheme.cardTitleStyle),
-              ElevatedButton.icon(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final searchField = SizedBox(
+                height: 36,
+                child: TextField(
+                  controller: _supplierSearchController,
+                  textAlignVertical: TextAlignVertical.center,
+                  onChanged: (val) {
+                    _supplierSearchQuery = val;
+                    _applyFilters();
+                  },
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 12.5,
+                  ),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText:
+                        'Search suppliers by name, company, phone or email...',
+                    hintStyle: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textMuted,
+                    ),
+                    prefixIcon: const Icon(
+                      Icons.search_rounded,
+                      size: 17,
+                      color: AppColors.textMuted,
+                    ),
+                    prefixIconConstraints: const BoxConstraints(
+                      minWidth: 36,
+                      minHeight: 36,
+                    ),
+                    suffixIcon: _hasActiveSupplierFilters
+                        ? IconButton(
+                            icon: const Icon(Icons.close_rounded, size: 15),
+                            tooltip: 'Clear search',
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 32,
+                              minHeight: 32,
+                            ),
+                            onPressed: _resetSupplierFilters,
+                          )
+                        : null,
+                    filled: true,
+                    fillColor: AppColors.background,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 0,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                      borderSide: const BorderSide(color: AppColors.cardBorder),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                      borderSide: const BorderSide(color: AppColors.cardBorder),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                      borderSide: const BorderSide(
+                        color: AppColors.primary,
+                        width: 1.4,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+
+              final countPill = Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 2.5,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  'Showing ${_filteredSuppliers.length} of ${_suppliers.length}',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSecondary,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              );
+
+              final addButton = ElevatedButton.icon(
                 onPressed: () => _openAddSupplierDialog(),
                 icon: const Icon(Icons.person_add_alt_1_outlined, size: 16),
                 label: const Text('Add Supplier'),
@@ -2205,35 +2933,86 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                     horizontal: 14,
                     vertical: 9,
                   ),
-                  minimumSize: const Size(0, 34),
+                  minimumSize: const Size(0, 36),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  ),
                 ),
-              ),
-            ],
+              );
+
+              // Sleek single-row toolbar on desktop (>= 740px)
+              if (constraints.maxWidth >= 740) {
+                final double searchWidth = constraints.maxWidth >= 960
+                    ? 340
+                    : 260;
+                return Row(
+                  children: [
+                    const Text(
+                      'Supplier Directory',
+                      style: AppTheme.cardTitleStyle,
+                    ),
+                    const SizedBox(width: 8),
+                    countPill,
+                    const Spacer(),
+                    SizedBox(width: searchWidth, child: searchField),
+                    const SizedBox(width: 10),
+                    addButton,
+                  ],
+                );
+              }
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            const Text(
+                              'Supplier Directory',
+                              style: AppTheme.cardTitleStyle,
+                            ),
+                            countPill,
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      addButton,
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  searchField,
+                ],
+              );
+            },
           ),
         ),
+
         Expanded(
           child: _suppliers.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 420),
-                      child: ErpEmptyState(
-                        icon: Icons.business_outlined,
-                        title: 'No suppliers added yet',
-                        description:
-                            'Add your first supplier to track purchases and payables.',
-                        actionLabel: 'Add First Supplier',
-                        onAction: () => _openAddSupplierDialog(),
-                      ),
-                    ),
-                  ),
+              ? _buildCompactEmptyState(
+                  icon: Icons.business_outlined,
+                  title: 'No Suppliers Added Yet',
+                  description:
+                      'Your supplier details will appear here once you add your first supplier.',
+                )
+              : _filteredSuppliers.isEmpty
+              ? _buildCompactEmptyState(
+                  icon: Icons.search_off_rounded,
+                  title: 'No Matching Records Found',
+                  description: 'Try searching with a different name or phone.',
+                  actionLabel: 'Clear Filters',
+                  onAction: _resetSupplierFilters,
                 )
               : LayoutBuilder(
                   builder: (context, constraints) {
-                    final double tableWidth = constraints.maxWidth > 920
+                    final double tableWidth = constraints.maxWidth > 960
                         ? constraints.maxWidth
-                        : 920;
+                        : 960;
                     return SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: SizedBox(
@@ -2244,7 +3023,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 16,
-                                vertical: 9,
+                                vertical: 10,
                               ),
                               color: AppColors.background,
                               child: const Row(
@@ -2264,15 +3043,14 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                                     ),
                                   ),
                                   Expanded(
-                                    flex: 17,
+                                    flex: 20,
                                     child: Text(
-                                      'TOTAL PURCHASES',
-                                      textAlign: TextAlign.right,
+                                      'EMAIL',
                                       style: AppTheme.tableHeaderStyle,
                                     ),
                                   ),
                                   Expanded(
-                                    flex: 16,
+                                    flex: 15,
                                     child: Text(
                                       'OUTSTANDING BALANCE',
                                       textAlign: TextAlign.right,
@@ -2280,10 +3058,10 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                                     ),
                                   ),
                                   Expanded(
-                                    flex: 14,
+                                    flex: 12,
                                     child: Text(
-                                      'LAST PURCHASE',
-                                      textAlign: TextAlign.right,
+                                      'STATUS',
+                                      textAlign: TextAlign.center,
                                       style: AppTheme.tableHeaderStyle,
                                     ),
                                   ),
@@ -2304,13 +3082,13 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                             ),
                             Expanded(
                               child: ListView.separated(
-                                itemCount: _suppliers.length,
+                                itemCount: _filteredSuppliers.length,
                                 separatorBuilder: (_, __) => const Divider(
                                   height: 1,
                                   color: AppColors.cardBorder,
                                 ),
                                 itemBuilder: (context, idx) =>
-                                    _buildSupplierRow(_suppliers[idx]),
+                                    _buildSupplierRow(_filteredSuppliers[idx]),
                               ),
                             ),
                           ],
@@ -2325,23 +3103,16 @@ class _PurchasesScreenState extends State<PurchasesScreen>
   }
 
   Widget _buildSupplierRow(Supplier sup) {
-    final supPurchases = _purchasesForSupplier(sup);
-    final totalPurchased = supPurchases.fold<double>(
-      0.0,
-      (sum, p) => sum + p.totalAmount,
-    );
-    final DateTime? lastDate = supPurchases.isNotEmpty
-        ? supPurchases.first.purchaseDate
-        : null;
+    final bool hasBalance = sup.balance > 0;
 
     return InkWell(
       onTap: () => _showSupplierDetailDialog(sup),
       hoverColor: AppColors.surfaceHover,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
         child: Row(
           children: [
-            // Supplier Name
+            // Supplier Name + Company
             Expanded(
               flex: 24,
               child: Padding(
@@ -2354,7 +3125,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                       style: const TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
+                        color: AppColors.secondary,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -2376,78 +3147,72 @@ class _PurchasesScreenState extends State<PurchasesScreen>
             // Phone
             Expanded(
               flex: 15,
-              child: Text(
-                sup.phone?.isNotEmpty == true ? sup.phone! : '—',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
-                  fontFeatures: [FontFeature.tabularFigures()],
+              child: Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Text(
+                  sup.phone?.isNotEmpty == true ? sup.phone! : '—',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
               ),
             ),
-            // Total Purchases
+            // Email (if available)
             Expanded(
-              flex: 17,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    DashboardFormatters.currency(totalPurchased),
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
+              flex: 20,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Text(
+                  sup.email?.isNotEmpty == true ? sup.email! : '—',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: sup.email?.isNotEmpty == true
+                        ? AppColors.textSecondary
+                        : AppColors.textMuted,
                   ),
-                  Text(
-                    '${supPurchases.length} order${supPurchases.length == 1 ? '' : 's'}',
-                    style: const TextStyle(
-                      fontSize: 10.5,
-                      color: AppColors.textMuted,
-                    ),
-                  ),
-                ],
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ),
             // Outstanding Balance
             Expanded(
-              flex: 16,
+              flex: 15,
               child: Text(
                 DashboardFormatters.currency(sup.balance),
                 textAlign: TextAlign.right,
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
-                  color: sup.balance > 0 ? AppColors.danger : AppColors.success,
+                  color: hasBalance ? AppColors.danger : AppColors.textMuted,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ),
-            // Last Purchase
+            // Status
             Expanded(
-              flex: 14,
-              child: Text(
-                lastDate != null ? _dateFmt.format(lastDate) : 'No purchases',
-                textAlign: TextAlign.right,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: lastDate != null
-                      ? AppColors.textSecondary
-                      : AppColors.textMuted,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              flex: 12,
+              child: Center(
+                child: _buildStatusPill(
+                  label: hasBalance ? 'Payable Due' : 'Settled',
+                  fg: hasBalance ? AppColors.warning : AppColors.success,
+                  bg: hasBalance
+                      ? AppColors.warningLight
+                      : AppColors.successLight,
                 ),
               ),
             ),
-            // Actions
+            // Actions (existing supported actions: Pay, View, Edit, Delete)
             SizedBox(
               width: 148,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  if (sup.balance > 0)
+                  if (hasBalance)
                     Tooltip(
                       message: 'Record payment to supplier',
                       child: IconButton(
@@ -2494,6 +3259,224 @@ class _PurchasesScreenState extends State<PurchasesScreen>
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact desktop dropdown using [OverlayPortal] so menus always open cleanly
+/// below the trigger without covering adjacent controls.
+class _PurchasesFilterDropdown extends StatefulWidget {
+  final String value;
+  final List<String> options;
+  final ValueChanged<String> onChanged;
+
+  const _PurchasesFilterDropdown({
+    required this.value,
+    required this.options,
+    required this.onChanged,
+  });
+
+  @override
+  State<_PurchasesFilterDropdown> createState() =>
+      _PurchasesFilterDropdownState();
+}
+
+class _PurchasesFilterDropdownState extends State<_PurchasesFilterDropdown> {
+  final OverlayPortalController _overlayController = OverlayPortalController();
+  final LayerLink _layerLink = LayerLink();
+  final Object _tapRegionGroupId = Object();
+
+  bool _isHovered = false;
+  bool _isOpen = false;
+  bool _openUpward = false;
+  double _menuWidth = 152;
+
+  void _toggleMenu() {
+    if (_isOpen) {
+      _closeMenu();
+      return;
+    }
+
+    final renderBox = context.findRenderObject() as RenderBox?;
+    if (renderBox != null) {
+      final offset = renderBox.localToGlobal(Offset.zero);
+      final screenHeight = MediaQuery.sizeOf(context).height;
+      final spaceBelow = screenHeight - (offset.dy + renderBox.size.height);
+      _menuWidth = renderBox.size.width;
+      _openUpward = spaceBelow < 210;
+    }
+
+    setState(() => _isOpen = true);
+    _overlayController.show();
+  }
+
+  void _closeMenu() {
+    if (!_isOpen) return;
+    _overlayController.hide();
+    if (mounted) {
+      setState(() => _isOpen = false);
+    }
+  }
+
+  Widget _buildOverlay(BuildContext overlayContext) {
+    return Positioned(
+      left: 0,
+      top: 0,
+      width: _menuWidth,
+      child: CompositedTransformFollower(
+        link: _layerLink,
+        showWhenUnlinked: false,
+        targetAnchor: _openUpward ? Alignment.topLeft : Alignment.bottomLeft,
+        followerAnchor: _openUpward ? Alignment.bottomLeft : Alignment.topLeft,
+        offset: Offset(0, _openUpward ? -4 : 4),
+        child: TapRegion(
+          groupId: _tapRegionGroupId,
+          onTapOutside: (_) => _closeMenu(),
+          child: Material(
+            color: AppColors.surface,
+            surfaceTintColor: Colors.transparent,
+            elevation: 6,
+            shadowColor: AppColors.secondary.withValues(alpha: 0.12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              side: const BorderSide(color: AppColors.cardBorder),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: widget.options.map((opt) {
+                  final isSelected = opt == widget.value;
+                  return InkWell(
+                    onTap: () {
+                      _closeMenu();
+                      widget.onChanged(opt);
+                    },
+                    borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                    hoverColor: AppColors.surfaceHover,
+                    child: Container(
+                      height: 32,
+                      padding: const EdgeInsets.symmetric(horizontal: 9),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? AppColors.primaryLight
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              opt,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: isSelected
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: isSelected
+                                    ? AppColors.primaryDark
+                                    : AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                          if (isSelected) ...[
+                            const SizedBox(width: 6),
+                            const Icon(
+                              Icons.check_rounded,
+                              size: 14,
+                              color: AppColors.primary,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isFiltered = widget.value != widget.options.first;
+    return CompositedTransformTarget(
+      link: _layerLink,
+      child: TapRegion(
+        groupId: _tapRegionGroupId,
+        child: OverlayPortal(
+          controller: _overlayController,
+          overlayChildBuilder: _buildOverlay,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _isHovered = true),
+            onExit: (_) => setState(() => _isHovered = false),
+            child: GestureDetector(
+              onTap: _toggleMenu,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: isFiltered
+                      ? AppColors.primaryLight.withValues(alpha: 0.6)
+                      : AppColors.background,
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  border: Border.all(
+                    color: _isOpen
+                        ? AppColors.primary
+                        : (isFiltered
+                              ? AppColors.primary.withValues(alpha: 0.45)
+                              : (_isHovered
+                                    ? AppColors.borderStrong
+                                    : AppColors.cardBorder)),
+                    width: _isOpen ? 1.4 : 1,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        widget.value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: isFiltered
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: isFiltered
+                              ? AppColors.primaryDark
+                              : AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    AnimatedRotation(
+                      turns: _isOpen ? 0.5 : 0.0,
+                      duration: const Duration(milliseconds: 140),
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 16,
+                        color: _isOpen || isFiltered
+                            ? AppColors.primary
+                            : AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );

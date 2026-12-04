@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import '../core/theme/app_theme.dart';
 import '../database/sale_repository.dart';
 import '../models/cart_item_model.dart';
@@ -9,16 +10,16 @@ import '../models/sale_return_model.dart';
 import '../services/invoice_service.dart';
 import '../utils/constants.dart';
 import '../widgets/app_shell.dart';
-import '../widgets/dashboard/common/erp_empty_state.dart';
+import '../widgets/dashboard/common/custom_date_range_dialog.dart';
 import '../widgets/responsive_scaffold.dart';
 
-enum _InvoiceRowAction { view, print, recordPayment, processReturn }
+enum _InvoiceRowAction { view, print, pdf, recordPayment, processReturn }
 
 class SalesScreen extends StatefulWidget {
   const SalesScreen({super.key});
 
   @override
-  _SalesScreenState createState() => _SalesScreenState();
+  State<SalesScreen> createState() => _SalesScreenState();
 }
 
 class _SalesScreenState extends State<SalesScreen>
@@ -28,9 +29,16 @@ class _SalesScreenState extends State<SalesScreen>
 
   @override
   void onShellTabRefreshed() => _loadData(showFullLoader: false);
+
   final SaleRepository _saleRepo = SaleRepository();
   final InvoiceService _invoiceService = InvoiceService();
   final TextEditingController _searchController = TextEditingController();
+
+  static final DateFormat _shortDateFmt = DateFormat('dd MMM');
+  static final DateFormat _shortDateYearFmt = DateFormat('dd MMM yy');
+  static final List<TextInputFormatter> _decimalInputFormatters = [
+    FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+  ];
 
   List<Sale> _sales = [];
   List<Sale> _filteredSales = [];
@@ -40,16 +48,21 @@ class _SalesScreenState extends State<SalesScreen>
   bool _isLoading = true;
 
   // Filters
-  String _selectedDateFilter = 'all'; // today, week, month, all
-  String _selectedPaymentFilter =
-      'All Payments'; // All Payments, Paid, Partial, Unpaid
+  String _selectedDateFilter = 'all'; // today, week, month, all, custom
+  DateTimeRange? _customDateRange;
+  String _selectedPaymentStatus =
+      'All Statuses'; // All Statuses, Paid, Partially Paid, Unpaid
+  String _selectedPaymentMethod =
+      'All Methods'; // All Methods, Cash, Bank Transfer, Card
   bool _returnsOnly = false;
   String _searchQuery = '';
 
-  // Existing KPI Aggregates (non-returned sales + returns count)
+  // Date-scoped KPI Aggregates (following existing sales & returns logic)
   double _totalSalesAmount = 0;
   double _totalProfit = 0;
   int _totalItemsSold = 0;
+  int _activeInvoicesCount = 0;
+  int _periodReturnsCount = 0;
   double _totalRefundedAmount = 0;
 
   @override
@@ -67,14 +80,17 @@ class _SalesScreenState extends State<SalesScreen>
   bool get _hasActiveFilters =>
       _searchQuery.isNotEmpty ||
       _selectedDateFilter != 'all' ||
-      _selectedPaymentFilter != 'All Payments' ||
+      _selectedPaymentStatus != 'All Statuses' ||
+      _selectedPaymentMethod != 'All Methods' ||
       _returnsOnly;
 
   void _resetFilters() {
     _searchController.clear();
     _searchQuery = '';
     _selectedDateFilter = 'all';
-    _selectedPaymentFilter = 'All Payments';
+    _customDateRange = null;
+    _selectedPaymentStatus = 'All Statuses';
+    _selectedPaymentMethod = 'All Methods';
     _returnsOnly = false;
     _applyFilters();
   }
@@ -94,35 +110,15 @@ class _SalesScreenState extends State<SalesScreen>
       final sales = results[0] as List<Sale>;
       final returns = results[1] as List<SaleReturn>;
 
-      double totalAmount = 0;
-      double totalProfit = 0;
-      int totalItems = 0;
-
-      for (final sale in sales) {
-        if (sale.isReturned == 0) {
-          totalAmount += sale.totalAmount;
-          totalProfit += sale.profit;
-          totalItems += sale.quantity;
-        }
-      }
-
-      double totalRefunds = 0;
       final returnsMap = <int, List<SaleReturn>>{};
       for (final r in returns) {
-        totalRefunds += r.totalRefund;
         returnsMap.putIfAbsent(r.saleId, () => []).add(r);
       }
 
-      setState(() {
-        _sales = sales;
-        _returns = returns;
-        _returnsBySaleId = returnsMap;
-        _totalSalesAmount = totalAmount;
-        _totalProfit = totalProfit;
-        _totalItemsSold = totalItems;
-        _totalRefundedAmount = totalRefunds;
-        _isLoading = false;
-      });
+      _sales = sales;
+      _returns = returns;
+      _returnsBySaleId = returnsMap;
+      _isLoading = false;
 
       _applyFilters();
     } catch (e) {
@@ -131,6 +127,40 @@ class _SalesScreenState extends State<SalesScreen>
         setState(() => _isLoading = false);
       }
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Date Range, Status, Method & Formatting Helpers
+  // ---------------------------------------------------------------------------
+
+  bool _matchesSelectedDateRange(DateTime date, DateTime now) {
+    if (_selectedDateFilter == 'today') {
+      return date.year == now.year &&
+          date.month == now.month &&
+          date.day == now.day;
+    }
+    if (_selectedDateFilter == 'week') {
+      final todayStart = DateTime(now.year, now.month, now.day);
+      final sevenDaysAgo = todayStart.subtract(const Duration(days: 6));
+      return !date.isBefore(sevenDaysAgo);
+    }
+    if (_selectedDateFilter == 'month') {
+      return date.year == now.year && date.month == now.month;
+    }
+    if (_selectedDateFilter == 'custom' && _customDateRange != null) {
+      final rangeStart = DateTime(
+        _customDateRange!.start.year,
+        _customDateRange!.start.month,
+        _customDateRange!.start.day,
+      );
+      final rangeEndExclusive = DateTime(
+        _customDateRange!.end.year,
+        _customDateRange!.end.month,
+        _customDateRange!.end.day,
+      ).add(const Duration(days: 1));
+      return !date.isBefore(rangeStart) && date.isBefore(rangeEndExclusive);
+    }
+    return true;
   }
 
   double _refundedForSale(Sale sale) {
@@ -150,30 +180,140 @@ class _SalesScreenState extends State<SalesScreen>
       return _isPartialRefund(sale) ? 'Partial Return' : 'Returned';
     }
     if (sale.dueAmount <= 0) return 'Paid';
-    if (sale.paidAmount > 0) return 'Partial';
+    if (sale.paidAmount > 0) return 'Partially Paid';
     return 'Unpaid';
+  }
+
+  String _formatPaymentMethod(String rawMethod) {
+    final normalized = rawMethod.trim().toLowerCase();
+    if (normalized == 'bank' || normalized == 'bank transfer') {
+      return 'Bank Transfer';
+    }
+    if (normalized == 'card') return 'Card';
+    if (normalized == 'cash') return 'Cash';
+    if (rawMethod.trim().isEmpty) return 'Cash';
+    return rawMethod.trim();
+  }
+
+  bool _matchesPaymentMethodFilter(Sale sale, String filter) {
+    if (filter == 'All Methods') return true;
+    final method = sale.paymentMethod.trim().toLowerCase();
+    switch (filter) {
+      case 'Cash':
+        return method == 'cash';
+      case 'Bank Transfer':
+        return method == 'bank' || method == 'bank transfer';
+      case 'Card':
+        return method == 'card';
+      default:
+        return _formatPaymentMethod(sale.paymentMethod).toLowerCase() ==
+            filter.toLowerCase();
+    }
+  }
+
+  String _customRangeLabel() {
+    final range = _customDateRange;
+    if (range == null) return 'Custom Range';
+    final sameYear = range.start.year == range.end.year;
+    final sameDay =
+        sameYear &&
+        range.start.month == range.end.month &&
+        range.start.day == range.end.day;
+    if (sameDay) return _shortDateYearFmt.format(range.start);
+    if (sameYear && range.start.year == DateTime.now().year) {
+      return '${_shortDateFmt.format(range.start)} – ${_shortDateFmt.format(range.end)}';
+    }
+    return '${_shortDateYearFmt.format(range.start)} – ${_shortDateYearFmt.format(range.end)}';
+  }
+
+  String _selectedPeriodCaption() {
+    switch (_selectedDateFilter) {
+      case 'today':
+        return 'Today';
+      case 'week':
+        return 'Last 7 days';
+      case 'month':
+        return 'This month';
+      case 'custom':
+        return _customRangeLabel();
+      default:
+        return 'All time';
+    }
+  }
+
+  double _responsiveDialogWidth(double maxWidth) {
+    final available = MediaQuery.sizeOf(context).width - 48;
+    if (available <= 280) return 280;
+    return available < maxWidth ? available : maxWidth;
+  }
+
+  Future<void> _pickCustomDateRange() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final initialRange =
+        _customDateRange ??
+        DateTimeRange(
+          start: today.subtract(const Duration(days: 29)),
+          end: today,
+        );
+
+    final picked = await CustomDateRangeDialog.show(
+      context,
+      firstDate: DateTime(2020, 1, 1),
+      lastDate: today,
+      initialRange: initialRange,
+    );
+
+    if (picked != null && mounted) {
+      _customDateRange = picked;
+      _selectedDateFilter = 'custom';
+      _applyFilters();
+    }
   }
 
   void _applyFilters() {
     final now = DateTime.now();
-    final todayStart = DateTime(now.year, now.month, now.day);
-    final sevenDaysAgo = todayStart.subtract(const Duration(days: 6));
     final q = _searchQuery.trim().toLowerCase();
+    final qDigits = q.replaceAll(RegExp(r'\D'), '');
+
+    // Compute KPI summaries scoped to the currently selected date range,
+    // preserving existing non-returned sales and returns calculation logic.
+    double totalAmount = 0;
+    double totalProfit = 0;
+    int totalItems = 0;
+    int activeCount = 0;
+
+    for (final sale in _sales) {
+      if (!_matchesSelectedDateRange(sale.saleDate, now)) continue;
+      if (sale.isReturned == 0) {
+        totalAmount += sale.totalAmount;
+        totalProfit += sale.profit;
+        totalItems += sale.quantity;
+        activeCount++;
+      }
+    }
+
+    int returnsCount = 0;
+    double totalRefunds = 0;
+    for (final ret in _returns) {
+      if (!_matchesSelectedDateRange(ret.returnDate, now)) continue;
+      returnsCount++;
+      totalRefunds += ret.totalRefund;
+    }
 
     final filtered = _sales.where((sale) {
-      // 1. Date filter
-      if (_selectedDateFilter == 'today') {
-        final d = sale.saleDate;
-        if (d.year != now.year || d.month != now.month || d.day != now.day) {
-          return false;
-        }
-      } else if (_selectedDateFilter == 'week') {
-        if (sale.saleDate.isBefore(sevenDaysAgo)) return false;
-      } else if (_selectedDateFilter == 'month') {
-        if (sale.saleDate.year != now.year ||
-            sale.saleDate.month != now.month) {
-          return false;
-        }
+      // 1. Date range filter (for returned invoices when Returns filter is active,
+      // match either the sale date or its return date so the count stays aligned)
+      final bool matchesDate = _matchesSelectedDateRange(sale.saleDate, now);
+      bool matchesReturnDate = false;
+      if (_returnsOnly && sale.isReturned == 1 && sale.id != null) {
+        final saleReturns = _returnsBySaleId[sale.id!] ?? const <SaleReturn>[];
+        matchesReturnDate = saleReturns.any(
+          (r) => _matchesSelectedDateRange(r.returnDate, now),
+        );
+      }
+      if (!matchesDate && !matchesReturnDate) {
+        return false;
       }
 
       // 2. Returns filter
@@ -182,24 +322,46 @@ class _SalesScreenState extends State<SalesScreen>
       }
 
       // 3. Payment status filter
-      if (_selectedPaymentFilter != 'All Payments') {
+      if (_selectedPaymentStatus != 'All Statuses') {
         if (sale.isReturned == 1) return false;
         final status = _paymentStatusForSale(sale);
-        if (status != _selectedPaymentFilter) return false;
+        if (status != _selectedPaymentStatus) return false;
       }
 
-      // 4. Search filter (invoice number, product, customer, phone)
+      // 4. Payment method filter
+      if (!_matchesPaymentMethodFilter(sale, _selectedPaymentMethod)) {
+        return false;
+      }
+
+      // 5. Search filter (invoice number, product/variant/SKU, customer name, phone)
       if (q.isNotEmpty) {
         final inv = InvoiceService.getInvoiceNumber(sale).toLowerCase();
+        final rawInv = (sale.invoiceNo ?? '').toLowerCase();
+        final customerName = (sale.customerName?.trim().isNotEmpty ?? false)
+            ? sale.customerName!.trim().toLowerCase()
+            : 'walk-in customer';
+        final customerPhone = (sale.customerPhone ?? '').toLowerCase();
+        final phoneDigits = customerPhone.replaceAll(RegExp(r'\D'), '');
+
         final matchesItem = sale.cartItems.any(
-          (it) => it.productName.toLowerCase().contains(q),
+          (it) =>
+              it.productName.toLowerCase().contains(q) ||
+              (it.variantLabel?.toLowerCase().contains(q) ?? false) ||
+              (it.sku?.toLowerCase().contains(q) ?? false) ||
+              (it.barcode?.toLowerCase().contains(q) ?? false),
         );
+
+        final matchesPhoneDigits =
+            qDigits.length >= 3 && phoneDigits.contains(qDigits);
+
         final matches =
             inv.contains(q) ||
+            rawInv.contains(q) ||
             sale.productName.toLowerCase().contains(q) ||
             matchesItem ||
-            (sale.customerName?.toLowerCase() ?? '').contains(q) ||
-            (sale.customerPhone?.toLowerCase() ?? '').contains(q);
+            customerName.contains(q) ||
+            customerPhone.contains(q) ||
+            matchesPhoneDigits;
         if (!matches) return false;
       }
 
@@ -207,28 +369,397 @@ class _SalesScreenState extends State<SalesScreen>
     }).toList();
 
     setState(() {
+      _totalSalesAmount = totalAmount;
+      _totalProfit = totalProfit;
+      _totalItemsSold = totalItems;
+      _activeInvoicesCount = activeCount;
+      _periodReturnsCount = returnsCount;
+      _totalRefundedAmount = totalRefunds;
       _filteredSales = filtered;
     });
   }
 
-  void _openNewSale() {
+  // ---------------------------------------------------------------------------
+  // Navigation & Invoice Actions (Open POS, Print, PDF, Payment, Return, View)
+  // ---------------------------------------------------------------------------
+
+  void _openPos() {
     Navigator.pushNamed(context, '/add_sale').then((_) {
       if (mounted) _loadData();
     });
   }
 
-  void _openRecordPayment() {
-    Navigator.pushNamed(context, '/customers').then((_) {
-      if (mounted) _loadData();
-    });
+  Future<void> _printInvoice(Sale sale) async {
+    try {
+      await _invoiceService.printInvoice(sale);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Unable to print invoice: $e'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
   }
 
-  void _processSaleReturn(Sale sale) {
+  void _openInvoicePdf(Sale sale) {
+    _invoiceService.openInvoicePreview(context, sale);
+  }
+
+  Future<void> _openRecordPaymentDialog(Sale sale) async {
+    if (sale.id == null || sale.isReturned == 1 || sale.dueAmount <= 0) return;
+
+    final invoiceNum = InvoiceService.getInvoiceNumber(sale);
+    final amountCtrl = TextEditingController(
+      text: sale.dueAmount == sale.dueAmount.roundToDouble()
+          ? sale.dueAmount.toStringAsFixed(0)
+          : sale.dueAmount.toStringAsFixed(2),
+    );
+    final notesCtrl = TextEditingController();
+    String selectedMethod = 'Cash';
+    String? amountError;
+    bool isSaving = false;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final parsedAmount = double.tryParse(amountCtrl.text.trim()) ?? 0.0;
+            final double remainingAfter = (sale.dueAmount - parsedAmount).clamp(
+              0.0,
+              sale.dueAmount,
+            );
+
+            Future<void> submit() async {
+              if (isSaving) return;
+              final parsed = double.tryParse(amountCtrl.text.trim());
+              if (parsed == null || parsed <= 0) {
+                setDialogState(
+                  () => amountError = 'Enter a payment amount greater than 0.',
+                );
+                return;
+              }
+              if (parsed > sale.dueAmount + 0.009) {
+                setDialogState(
+                  () => amountError =
+                      'Amount cannot exceed due balance (${DashboardFormatters.currency(sale.dueAmount, showDecimals: true)}).',
+                );
+                return;
+              }
+
+              setDialogState(() {
+                isSaving = true;
+                amountError = null;
+              });
+
+              try {
+                await _saleRepo.recordInvoicePayment(
+                  sale: sale,
+                  amount: parsed,
+                  paymentMethod: selectedMethod,
+                  notes: notesCtrl.text.trim().isNotEmpty
+                      ? notesCtrl.text.trim()
+                      : null,
+                );
+                if (!dialogCtx.mounted) return;
+                Navigator.of(dialogCtx).pop();
+                await _loadData();
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Payment of ${DashboardFormatters.currency(parsed, showDecimals: true)} recorded for $invoiceNum.',
+                    ),
+                    backgroundColor: AppColors.success,
+                  ),
+                );
+              } catch (e) {
+                if (dialogCtx.mounted) {
+                  setDialogState(() {
+                    isSaving = false;
+                    amountError = 'Failed to record payment: $e';
+                  });
+                }
+              }
+            }
+
+            const methods = <({String value, String label})>[
+              (value: 'Cash', label: 'Cash'),
+              (value: 'Bank', label: 'Bank Transfer'),
+              (value: 'Card', label: 'Card'),
+            ];
+
+            return AlertDialog(
+              backgroundColor: AppColors.surface,
+              surfaceTintColor: Colors.transparent,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+                side: const BorderSide(color: AppColors.cardBorder),
+              ),
+              title: const Row(
+                children: [
+                  Icon(
+                    Icons.payments_outlined,
+                    color: AppColors.primary,
+                    size: 20,
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Record Payment',
+                      style: AppTheme.cardTitleStyle,
+                    ),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: _responsiveDialogWidth(420),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(11),
+                        decoration: AppTheme.subtlePanelDecoration(),
+                        child: Column(
+                          children: [
+                            _detailAmountRow('Invoice', invoiceNum),
+                            _detailAmountRow(
+                              'Customer',
+                              sale.customerName?.isNotEmpty == true
+                                  ? sale.customerName!
+                                  : 'Walk-in Customer',
+                            ),
+                            _detailAmountRow(
+                              'Invoice Total',
+                              DashboardFormatters.currency(
+                                sale.totalAmount,
+                                showDecimals: true,
+                              ),
+                            ),
+                            _detailAmountRow(
+                              'Paid So Far',
+                              DashboardFormatters.currency(
+                                sale.paidAmount,
+                                showDecimals: true,
+                              ),
+                              valueColor: AppColors.success,
+                            ),
+                            _detailAmountRow(
+                              'Remaining Due',
+                              DashboardFormatters.currency(
+                                sale.dueAmount,
+                                showDecimals: true,
+                              ),
+                              valueColor: AppColors.danger,
+                              isBold: true,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: amountCtrl,
+                        autofocus: true,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        inputFormatters: _decimalInputFormatters,
+                        onChanged: (_) => setDialogState(() {
+                          amountError = null;
+                        }),
+                        onSubmitted: (_) => submit(),
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        decoration: InputDecoration(
+                          labelText: 'Payment Amount (${AppStrings.currency}) *',
+                          prefixText: '${AppStrings.currency} ',
+                          errorText: amountError,
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Payment Method',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          for (int i = 0; i < methods.length; i++)
+                            Expanded(
+                              child: Padding(
+                                padding: EdgeInsets.only(
+                                  right: i == methods.length - 1 ? 0 : 6,
+                                ),
+                                child: InkWell(
+                                  onTap: () => setDialogState(
+                                    () => selectedMethod = methods[i].value,
+                                  ),
+                                  borderRadius: BorderRadius.circular(
+                                    AppTheme.radiusSm,
+                                  ),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                      vertical: 7,
+                                    ),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: selectedMethod == methods[i].value
+                                          ? AppColors.secondary
+                                          : AppColors.surface,
+                                      borderRadius: BorderRadius.circular(
+                                        AppTheme.radiusSm,
+                                      ),
+                                      border: Border.all(
+                                        color:
+                                            selectedMethod == methods[i].value
+                                            ? AppColors.secondary
+                                            : AppColors.cardBorder,
+                                      ),
+                                    ),
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        methods[i].label,
+                                        maxLines: 1,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight:
+                                              selectedMethod == methods[i].value
+                                              ? FontWeight.w700
+                                              : FontWeight.w600,
+                                          color:
+                                              selectedMethod == methods[i].value
+                                              ? Colors.white
+                                              : AppColors.textSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: notesCtrl,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 12.5,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'Notes (Optional)',
+                          hintText: 'e.g. Receipt reference or cash received',
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: remainingAfter <= 0.009
+                              ? AppColors.successLight
+                              : AppColors.primaryLight,
+                          borderRadius: BorderRadius.circular(
+                            AppTheme.radiusSm,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                remainingAfter <= 0.009
+                                    ? 'Invoice will be marked Paid'
+                                    : 'Remaining due after payment:',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: remainingAfter <= 0.009
+                                      ? AppColors.success
+                                      : AppColors.primaryDark,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              DashboardFormatters.currency(
+                                remainingAfter,
+                                showDecimals: true,
+                              ),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: remainingAfter <= 0.009
+                                    ? AppColors.success
+                                    : AppColors.primaryDark,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isSaving
+                      ? null
+                      : () => Navigator.of(dialogCtx).pop(),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  onPressed: isSaving ? null : submit,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                  ),
+                  child: Text(isSaving ? 'Saving...' : 'Save Payment'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    amountCtrl.dispose();
+    notesCtrl.dispose();
+  }
+
+  Future<void> _processSaleReturn(Sale sale) async {
     if (sale.id == null || sale.isReturned == 1) return;
 
     final reasonController = TextEditingController();
     final refundAmountController = TextEditingController(
-      text: sale.paidAmount.toStringAsFixed(0),
+      text: sale.paidAmount == sale.paidAmount.roundToDouble()
+          ? sale.paidAmount.toStringAsFixed(0)
+          : sale.paidAmount.toStringAsFixed(2),
     );
     final items = sale.cartItems.isNotEmpty
         ? sale.cartItems
@@ -243,15 +774,19 @@ class _SalesScreenState extends State<SalesScreen>
             ),
           ];
 
-    showDialog<void>(
+    await showDialog<void>(
       context: context,
       builder: (dialogCtx) {
         String? errorText;
+        bool isSubmitting = false;
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
             return AlertDialog(
+              backgroundColor: AppColors.surface,
+              surfaceTintColor: Colors.transparent,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+                side: const BorderSide(color: AppColors.cardBorder),
               ),
               title: const Row(
                 children: [
@@ -261,11 +796,16 @@ class _SalesScreenState extends State<SalesScreen>
                     size: 20,
                   ),
                   SizedBox(width: 8),
-                  Text('Process Sale Return', style: AppTheme.cardTitleStyle),
+                  Expanded(
+                    child: Text(
+                      'Process Sale Return',
+                      style: AppTheme.cardTitleStyle,
+                    ),
+                  ),
                 ],
               ),
-              content: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 460),
+              content: SizedBox(
+                width: _responsiveDialogWidth(460),
                 child: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -299,7 +839,7 @@ class _SalesScreenState extends State<SalesScreen>
                               (it) => Padding(
                                 padding: const EdgeInsets.only(bottom: 3),
                                 child: Text(
-                                  '• ${it.productName} (${it.quantity} ${it.unit}) — ${DashboardFormatters.currency(it.subtotal)}',
+                                  '• ${it.displayName} (${it.quantity} ${it.unit}) — ${DashboardFormatters.currency(it.subtotal)}',
                                   style: const TextStyle(
                                     fontSize: 12,
                                     color: AppColors.textPrimary,
@@ -310,6 +850,30 @@ class _SalesScreenState extends State<SalesScreen>
                           ],
                         ),
                       ),
+                      if (sale.customerId != null && sale.dueAmount > 0) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.warningLight,
+                            borderRadius: BorderRadius.circular(
+                              AppTheme.radiusSm,
+                            ),
+                          ),
+                          child: Text(
+                            'Unpaid due of ${DashboardFormatters.currency(sale.dueAmount, showDecimals: true)} will be deducted from the customer balance.',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       TextField(
                         controller: refundAmountController,
@@ -318,15 +882,12 @@ class _SalesScreenState extends State<SalesScreen>
                           fontSize: 13.5,
                           fontWeight: FontWeight.w700,
                         ),
-                        inputFormatters: [
-                          FilteringTextInputFormatter.allow(
-                            RegExp(r'^\d*\.?\d{0,2}'),
-                          ),
-                        ],
+                        inputFormatters: _decimalInputFormatters,
                         decoration: InputDecoration(
                           labelText: 'Refund Amount (${AppStrings.currency}) *',
                           prefixText: '${AppStrings.currency} ',
                           errorText: errorText,
+                          isDense: true,
                         ),
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
@@ -342,6 +903,7 @@ class _SalesScreenState extends State<SalesScreen>
                         decoration: const InputDecoration(
                           labelText: 'Return Reason',
                           hintText: 'e.g. Defective item, customer exchange',
+                          isDense: true,
                         ),
                       ),
                     ],
@@ -350,62 +912,76 @@ class _SalesScreenState extends State<SalesScreen>
               ),
               actions: [
                 TextButton(
-                  onPressed: () => Navigator.pop(dialogCtx),
+                  onPressed: isSubmitting
+                      ? null
+                      : () => Navigator.pop(dialogCtx),
                   child: const Text('Cancel'),
                 ),
                 ElevatedButton(
-                  onPressed: () async {
-                    final refund = double.tryParse(
-                      refundAmountController.text.trim(),
-                    );
-                    if (refund == null || refund < 0) {
-                      setDialogState(
-                        () => errorText = 'Enter a valid non-negative refund.',
-                      );
-                      return;
-                    }
-                    if (refund > sale.totalAmount) {
-                      setDialogState(
-                        () => errorText =
-                            'Refund cannot exceed invoice total (${DashboardFormatters.currency(sale.totalAmount)}).',
-                      );
-                      return;
-                    }
+                  onPressed: isSubmitting
+                      ? null
+                      : () async {
+                          final refund = double.tryParse(
+                            refundAmountController.text.trim(),
+                          );
+                          if (refund == null || refund < 0) {
+                            setDialogState(
+                              () => errorText =
+                                  'Enter a valid non-negative refund.',
+                            );
+                            return;
+                          }
+                          if (refund > sale.totalAmount) {
+                            setDialogState(
+                              () => errorText =
+                                  'Refund cannot exceed invoice total (${DashboardFormatters.currency(sale.totalAmount)}).',
+                            );
+                            return;
+                          }
 
-                    final ret = SaleReturn(
-                      saleId: sale.id!,
-                      invoiceNo: InvoiceService.getInvoiceNumber(sale),
-                      customerName: sale.customerName ?? 'Walk-in Customer',
-                      totalRefund: refund,
-                      reason: reasonController.text.trim().isNotEmpty
-                          ? reasonController.text.trim()
-                          : 'Customer Return',
-                      itemsJson: sale.itemsJson,
-                    );
+                          setDialogState(() {
+                            isSubmitting = true;
+                            errorText = null;
+                          });
 
-                    await _saleRepo.addSaleReturn(
-                      ret,
-                      items,
-                      customerBalanceDeduct: sale.dueAmount,
-                    );
-                    if (!dialogCtx.mounted) return;
-                    Navigator.pop(dialogCtx);
-                    await _loadData();
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'Return recorded. ${items.length} item(s) restocked.',
-                        ),
-                        backgroundColor: AppColors.success,
-                      ),
-                    );
-                  },
+                          final ret = SaleReturn(
+                            saleId: sale.id!,
+                            invoiceNo: InvoiceService.getInvoiceNumber(sale),
+                            customerName:
+                                sale.customerName ?? 'Walk-in Customer',
+                            totalRefund: refund,
+                            reason: reasonController.text.trim().isNotEmpty
+                                ? reasonController.text.trim()
+                                : 'Customer Return',
+                            itemsJson: sale.itemsJson,
+                          );
+
+                          await _saleRepo.addSaleReturn(
+                            ret,
+                            items,
+                            customerBalanceDeduct: sale.dueAmount,
+                          );
+                          if (!dialogCtx.mounted) return;
+                          Navigator.pop(dialogCtx);
+                          await _loadData();
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Return recorded. ${items.length} item(s) restocked.',
+                              ),
+                              backgroundColor: AppColors.success,
+                            ),
+                          );
+                        },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.danger,
                     foregroundColor: Colors.white,
+                    elevation: 0,
                   ),
-                  child: const Text('Confirm Return'),
+                  child: Text(
+                    isSubmitting ? 'Processing...' : 'Confirm Return',
+                  ),
                 ),
               ],
             );
@@ -413,6 +989,9 @@ class _SalesScreenState extends State<SalesScreen>
         );
       },
     );
+
+    reasonController.dispose();
+    refundAmountController.dispose();
   }
 
   void _showSaleDetailModal(Sale sale) {
@@ -424,13 +1003,17 @@ class _SalesScreenState extends State<SalesScreen>
         ? (_returnsBySaleId[sale.id!] ?? const <SaleReturn>[])
         : const <SaleReturn>[];
     final totalRefunded = _refundedForSale(sale);
+    final canRecordPayment = sale.isReturned == 0 && sale.dueAmount > 0;
 
     showDialog<void>(
       context: context,
       builder: (ctx) {
         return AlertDialog(
+          backgroundColor: AppColors.surface,
+          surfaceTintColor: Colors.transparent,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+            side: const BorderSide(color: AppColors.cardBorder),
           ),
           titlePadding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
           contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
@@ -452,25 +1035,11 @@ class _SalesScreenState extends State<SalesScreen>
                   ),
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: statusStyle.bg,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  statusLabel,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: statusStyle.fg,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
+              _buildStatusPill(statusLabel, statusStyle),
             ],
           ),
-          content: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 490),
+          content: SizedBox(
+            width: _responsiveDialogWidth(510),
             child: SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -485,7 +1054,7 @@ class _SalesScreenState extends State<SalesScreen>
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Customer: ${sale.customerName ?? 'Walk-in Customer'}${sale.customerPhone?.isNotEmpty == true ? ' • ${sale.customerPhone}' : ''}',
+                    'Customer: ${sale.customerName?.isNotEmpty == true ? sale.customerName : 'Walk-in Customer'}${sale.customerPhone?.isNotEmpty == true ? ' • ${sale.customerPhone}' : ''}',
                     style: const TextStyle(
                       fontSize: 12,
                       color: AppColors.textSecondary,
@@ -493,7 +1062,7 @@ class _SalesScreenState extends State<SalesScreen>
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Payment Method: ${sale.paymentMethod}',
+                    'Payment Method: ${_formatPaymentMethod(sale.paymentMethod)}',
                     style: const TextStyle(
                       fontSize: 12,
                       color: AppColors.textSecondary,
@@ -512,19 +1081,42 @@ class _SalesScreenState extends State<SalesScreen>
                   if (items.isNotEmpty)
                     ...items.map(
                       (it) => Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        padding: const EdgeInsets.symmetric(vertical: 3.5),
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Expanded(
-                              child: Text(
-                                '${it.productName} × ${it.quantity} ${it.unit}',
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  color: AppColors.textPrimary,
-                                ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${it.productName} × ${it.quantity} ${it.unit}',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                  ),
+                                  if ((it.variantLabel?.trim().isNotEmpty ??
+                                          false) ||
+                                      (it.sku?.trim().isNotEmpty ?? false))
+                                    Text(
+                                      [
+                                        if (it.variantLabel?.trim().isNotEmpty ??
+                                            false)
+                                          it.variantLabel!.trim(),
+                                        if (it.sku?.trim().isNotEmpty ?? false)
+                                          'SKU: ${it.sku!.trim()}',
+                                      ].join(' • '),
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: AppColors.textSecondary,
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
+                            const SizedBox(width: 10),
                             Text(
                               DashboardFormatters.currency(
                                 it.subtotal,
@@ -533,6 +1125,7 @@ class _SalesScreenState extends State<SalesScreen>
                               style: const TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
+                                color: AppColors.textPrimary,
                                 fontFeatures: [FontFeature.tabularFigures()],
                               ),
                             ),
@@ -550,6 +1143,7 @@ class _SalesScreenState extends State<SalesScreen>
                             style: const TextStyle(fontSize: 12.5),
                           ),
                         ),
+                        const SizedBox(width: 10),
                         Text(
                           DashboardFormatters.currency(
                             sale.totalAmount,
@@ -602,7 +1196,7 @@ class _SalesScreenState extends State<SalesScreen>
                   ),
                   if (sale.dueAmount > 0 && sale.isReturned == 0)
                     _detailAmountRow(
-                      'Remaining Amount',
+                      'Due Amount',
                       DashboardFormatters.currency(
                         sale.dueAmount,
                         showDecimals: true,
@@ -658,13 +1252,11 @@ class _SalesScreenState extends State<SalesScreen>
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Close'),
             ),
-            if (sale.isReturned == 0 &&
-                sale.dueAmount > 0 &&
-                sale.customerId != null)
+            if (canRecordPayment)
               OutlinedButton.icon(
                 onPressed: () {
                   Navigator.pop(ctx);
-                  _openRecordPayment();
+                  _openRecordPaymentDialog(sale);
                 },
                 icon: const Icon(Icons.payments_outlined, size: 15),
                 label: const Text('Record Payment'),
@@ -685,13 +1277,26 @@ class _SalesScreenState extends State<SalesScreen>
                   style: TextStyle(color: AppColors.danger),
                 ),
               ),
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _openInvoicePdf(sale);
+              },
+              icon: const Icon(Icons.picture_as_pdf_outlined, size: 15),
+              label: const Text('PDF'),
+            ),
             ElevatedButton.icon(
               onPressed: () {
                 Navigator.pop(ctx);
-                _invoiceService.openInvoicePreview(context, sale);
+                _printInvoice(sale);
               },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                elevation: 0,
+              ),
               icon: const Icon(Icons.print_outlined, size: 15),
-              label: const Text('Print Receipt'),
+              label: const Text('Print'),
             ),
           ],
         );
@@ -708,18 +1313,23 @@ class _SalesScreenState extends State<SalesScreen>
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: isBold ? 13 : 12,
-              fontWeight: isBold ? FontWeight.w700 : FontWeight.w500,
-              color: isBold ? AppColors.textPrimary : AppColors.textSecondary,
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: isBold ? 13 : 12,
+                fontWeight: isBold ? FontWeight.w700 : FontWeight.w500,
+                color: isBold ? AppColors.textPrimary : AppColors.textSecondary,
+              ),
             ),
           ),
+          const SizedBox(width: 10),
           Text(
             value,
+            textAlign: TextAlign.right,
             style: TextStyle(
               fontSize: isBold ? 13.5 : 12.5,
               fontWeight: isBold ? FontWeight.w800 : FontWeight.w600,
@@ -762,12 +1372,50 @@ class _SalesScreenState extends State<SalesScreen>
     );
   }
 
+  Widget _buildStatusPill(String label, _InvoiceStatusStyle style) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: style.bg,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 5.5,
+            height: 5.5,
+            decoration: BoxDecoration(color: style.fg, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: style.fg,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 1. Header
+  // ---------------------------------------------------------------------------
+
   Widget _buildPageHeader(BuildContext context) {
-    final bool isWide = MediaQuery.of(context).size.width >= 900;
+    final bool isWide = MediaQuery.sizeOf(context).width >= 900;
+    final AppShellScope? shell = AppShellScope.maybeOf(context);
 
     return Container(
       height: 68,
-      padding: EdgeInsets.symmetric(horizontal: isWide ? 24 : 14),
+      padding: EdgeInsets.symmetric(horizontal: isWide ? 24 : 16),
       decoration: const BoxDecoration(
         color: AppColors.surface,
         border: Border(
@@ -783,7 +1431,13 @@ class _SalesScreenState extends State<SalesScreen>
                 color: AppColors.textPrimary,
               ),
               tooltip: 'Open Navigation',
-              onPressed: () => Scaffold.maybeOf(context)?.openDrawer(),
+              onPressed: () {
+                if (shell != null) {
+                  shell.openDrawer();
+                } else {
+                  Scaffold.maybeOf(context)?.openDrawer();
+                }
+              },
             ),
             const SizedBox(width: 4),
           ],
@@ -795,19 +1449,19 @@ class _SalesScreenState extends State<SalesScreen>
                 Text(
                   'Sales & Invoices',
                   style: TextStyle(
-                    fontSize: 17,
+                    fontSize: 17.5,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                    letterSpacing: -0.2,
+                    color: AppColors.secondary,
+                    letterSpacing: -0.25,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                SizedBox(height: 1),
+                SizedBox(height: 1.5),
                 Text(
-                  'View and manage sales, invoices, payments and returns.',
+                  'Manage sales, invoices, payments and returns.',
                   style: TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 12,
                     color: AppColors.textSecondary,
                   ),
                   maxLines: 1,
@@ -818,15 +1472,18 @@ class _SalesScreenState extends State<SalesScreen>
           ),
           const SizedBox(width: 12),
           ElevatedButton.icon(
-            onPressed: _openNewSale,
+            onPressed: _openPos,
             icon: const Icon(Icons.point_of_sale_rounded, size: 16),
-            label: const Text('New Sale'),
+            label: const Text('Open POS'),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primary,
               foregroundColor: Colors.white,
               elevation: 0,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              minimumSize: const Size(0, 36),
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
+              minimumSize: const Size(0, 38),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              ),
             ),
           ),
         ],
@@ -834,9 +1491,13 @@ class _SalesScreenState extends State<SalesScreen>
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // Main Build
+  // ---------------------------------------------------------------------------
+
   @override
   Widget build(BuildContext context) {
-    final activeSalesCount = _sales.where((s) => s.isReturned == 0).length;
+    final periodCaption = _selectedPeriodCaption();
 
     return ResponsiveScaffold(
       title: 'Sales & Invoices',
@@ -848,320 +1509,41 @@ class _SalesScreenState extends State<SalesScreen>
               child: CircularProgressIndicator(color: AppColors.primary),
             )
           : Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // 2. Four Consistent Summary Cards (Teal, Green, Blue, Red)
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final cards = [
-                        _buildSummaryCard(
-                          label: 'Gross Sales',
-                          value: DashboardFormatters.currency(
-                            _totalSalesAmount,
-                          ),
-                          subtitle:
-                              '$activeSalesCount active invoice${activeSalesCount == 1 ? '' : 's'}',
-                          color: AppColors.primary,
-                          iconBg: AppColors.primaryLight,
-                          icon: Icons.payments_outlined,
-                        ),
-                        _buildSummaryCard(
-                          label: 'Net Profit',
-                          value: DashboardFormatters.currency(_totalProfit),
-                          subtitle: 'Realized profit on active sales',
-                          color: AppColors.success,
-                          iconBg: AppColors.successLight,
-                          icon: Icons.trending_up_rounded,
-                        ),
-                        _buildSummaryCard(
-                          label: 'Units Sold',
-                          value: '$_totalItemsSold',
-                          subtitle: 'Total units across active sales',
-                          color: AppColors.info,
-                          iconBg: AppColors.infoLight,
-                          icon: Icons.shopping_bag_outlined,
-                        ),
-                        _buildSummaryCard(
-                          label: 'Returns',
-                          value: '${_returns.length}',
-                          subtitle: _totalRefundedAmount > 0
-                              ? 'Refunded: ${DashboardFormatters.currency(_totalRefundedAmount)}'
-                              : 'Returned invoices recorded',
-                          color: AppColors.danger,
-                          iconBg: AppColors.dangerLight,
-                          icon: Icons.assignment_return_outlined,
-                        ),
-                      ];
-
-                      if (constraints.maxWidth >= 720) {
-                        return Row(
-                          children: [
-                            for (int i = 0; i < cards.length; i++) ...[
-                              Expanded(child: cards[i]),
-                              if (i < cards.length - 1)
-                                const SizedBox(width: 12),
-                            ],
-                          ],
-                        );
-                      }
-                      return Column(
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(child: cards[0]),
-                              const SizedBox(width: 10),
-                              Expanded(child: cards[1]),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Expanded(child: cards[2]),
-                              const SizedBox(width: 10),
-                              Expanded(child: cards[3]),
-                            ],
-                          ),
-                        ],
-                      );
-                    },
-                  ),
+                  // 2. Four Balanced KPI Summary Cards (Date-Range Scoped)
+                  _buildSummaryRow(periodCaption),
 
                   const SizedBox(height: 12),
 
-                  // 3. Search, Date Filters, Payment Status Filter & Returns View Toggle
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: AppTheme.cardDecoration(),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final searchField = SizedBox(
-                          height: 38,
-                          child: TextField(
-                            controller: _searchController,
-                            onChanged: (val) {
-                              _searchQuery = val;
-                              _applyFilters();
-                            },
+                  // 3. Compact Search & Filter Bar
+                  _buildFilterBar(),
+
+                  // Subtle Invoice Count consistently positioned below filter controls
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Showing ${_filteredSales.length} of ${_sales.length} invoice${_sales.length == 1 ? '' : 's'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              color: AppColors.textPrimary,
-                              fontSize: 12.5,
-                            ),
-                            decoration: InputDecoration(
-                              hintText:
-                                  'Search invoice number, product, customer or phone...',
-                              prefixIcon: const Icon(
-                                Icons.search_rounded,
-                                size: 17,
-                                color: AppColors.textMuted,
-                              ),
-                              suffixIcon: _searchQuery.isNotEmpty
-                                  ? IconButton(
-                                      icon: const Icon(
-                                        Icons.close_rounded,
-                                        size: 15,
-                                      ),
-                                      tooltip: 'Clear search',
-                                      onPressed: () {
-                                        _searchController.clear();
-                                        _searchQuery = '';
-                                        _applyFilters();
-                                      },
-                                    )
-                                  : null,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                              ),
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: AppColors.textMuted,
+                              fontFeatures: [FontFeature.tabularFigures()],
                             ),
                           ),
-                        );
-
-                        final dateChips = Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            _buildDateButton('today', 'Today'),
-                            _buildDateButton('week', '7 Days'),
-                            _buildDateButton('month', 'This Month'),
-                            _buildDateButton('all', 'All Time'),
-                          ],
-                        );
-
-                        final paymentDropdown = SizedBox(
-                          width: 155,
-                          height: 36,
-                          child: DropdownButtonFormField<String>(
-                            key: ValueKey('pay-$_selectedPaymentFilter'),
-                            initialValue: _selectedPaymentFilter,
-                            isExpanded: true,
-                            decoration: const InputDecoration(
-                              contentPadding: EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 0,
-                              ),
-                            ),
-                            items:
-                                const [
-                                      'All Payments',
-                                      'Paid',
-                                      'Partial',
-                                      'Unpaid',
-                                    ]
-                                    .map(
-                                      (status) => DropdownMenuItem(
-                                        value: status,
-                                        child: Text(
-                                          status,
-                                          style: const TextStyle(fontSize: 12),
-                                        ),
-                                      ),
-                                    )
-                                    .toList(),
-                            onChanged: (v) {
-                              if (v != null) {
-                                _selectedPaymentFilter = v;
-                                if (v != 'All Payments') {
-                                  _returnsOnly = false;
-                                }
-                                _applyFilters();
-                              }
-                            },
-                          ),
-                        );
-
-                        final returnsToggle = InkWell(
-                          onTap: () {
-                            _returnsOnly = !_returnsOnly;
-                            if (_returnsOnly) {
-                              _selectedPaymentFilter = 'All Payments';
-                            }
-                            _applyFilters();
-                          },
-                          borderRadius: BorderRadius.circular(
-                            AppTheme.radiusSm,
-                          ),
-                          child: Container(
-                            height: 36,
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            decoration: BoxDecoration(
-                              color: _returnsOnly
-                                  ? AppColors.dangerLight
-                                  : AppColors.background,
-                              borderRadius: BorderRadius.circular(
-                                AppTheme.radiusSm,
-                              ),
-                              border: Border.all(
-                                color: _returnsOnly
-                                    ? AppColors.danger
-                                    : AppColors.cardBorder,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.assignment_return_outlined,
-                                  size: 14,
-                                  color: _returnsOnly
-                                      ? AppColors.danger
-                                      : AppColors.textSecondary,
-                                ),
-                                const SizedBox(width: 5),
-                                Text(
-                                  'Returns (${_returns.length})',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: _returnsOnly
-                                        ? FontWeight.w700
-                                        : FontWeight.w600,
-                                    color: _returnsOnly
-                                        ? AppColors.danger
-                                        : AppColors.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-
-                        if (constraints.maxWidth >= 980) {
-                          return Column(
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(child: searchField),
-                                  const SizedBox(width: 10),
-                                  paymentDropdown,
-                                  const SizedBox(width: 8),
-                                  returnsToggle,
-                                  if (_hasActiveFilters) ...[
-                                    const SizedBox(width: 8),
-                                    TextButton.icon(
-                                      onPressed: _resetFilters,
-                                      icon: const Icon(
-                                        Icons.clear_all_rounded,
-                                        size: 15,
-                                      ),
-                                      label: const Text('Reset Filters'),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  dateChips,
-                                  Text(
-                                    'Showing ${_filteredSales.length} of ${_sales.length} invoice${_sales.length == 1 ? '' : 's'}',
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      color: AppColors.textSecondary,
-                                      fontFeatures: [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          );
-                        }
-
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            searchField,
-                            const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                dateChips,
-                                paymentDropdown,
-                                returnsToggle,
-                                if (_hasActiveFilters)
-                                  TextButton.icon(
-                                    onPressed: _resetFilters,
-                                    icon: const Icon(
-                                      Icons.clear_all_rounded,
-                                      size: 15,
-                                    ),
-                                    label: const Text('Reset Filters'),
-                                  ),
-                              ],
-                            ),
-                          ],
-                        );
-                      },
+                        ),
+                      ],
                     ),
                   ),
 
-                  const SizedBox(height: 12),
-
-                  // 4 & 6. Desktop Invoice Data Table or Clean Single-CTA Empty State
+                  // 4 & 5. Desktop Sales Table or Compact Empty State
                   Expanded(
                     child: _filteredSales.isEmpty
                         ? _buildEmptyState()
@@ -1173,89 +1555,483 @@ class _SalesScreenState extends State<SalesScreen>
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // 2. Summary Cards
+  // ---------------------------------------------------------------------------
+
+  Widget _buildSummaryRow(String periodCaption) {
+    final cards = [
+      _buildSummaryCard(
+        label: 'Gross Sales',
+        value: DashboardFormatters.currency(_totalSalesAmount),
+        subtitle:
+            '$_activeInvoicesCount active invoice${_activeInvoicesCount == 1 ? '' : 's'} • $periodCaption',
+        valueColor: AppColors.secondary,
+        iconColor: AppColors.primary,
+        iconBg: AppColors.primaryLight,
+        icon: Icons.payments_outlined,
+      ),
+      _buildSummaryCard(
+        label: 'Net Profit',
+        value: DashboardFormatters.currency(_totalProfit),
+        subtitle: 'Profit on active sales • $periodCaption',
+        valueColor: _totalProfit > 0
+            ? AppColors.success
+            : (_totalProfit < 0 ? AppColors.danger : AppColors.secondary),
+        iconColor: AppColors.success,
+        iconBg: AppColors.successLight,
+        icon: Icons.trending_up_rounded,
+      ),
+      _buildSummaryCard(
+        label: 'Units Sold',
+        value: '$_totalItemsSold',
+        subtitle: 'Total quantity sold • $periodCaption',
+        valueColor: AppColors.secondary,
+        iconColor: AppColors.secondary,
+        iconBg: AppColors.surfaceSubtle,
+        icon: Icons.inventory_2_outlined,
+      ),
+      _buildSummaryCard(
+        label: 'Sales Returns',
+        value: '$_periodReturnsCount',
+        subtitle: _totalRefundedAmount > 0
+            ? 'Refunded ${DashboardFormatters.currency(_totalRefundedAmount)} • $periodCaption'
+            : 'No returns • $periodCaption',
+        valueColor: _periodReturnsCount > 0
+            ? AppColors.danger
+            : AppColors.secondary,
+        iconColor: AppColors.danger,
+        iconBg: AppColors.dangerLight,
+        icon: Icons.assignment_return_outlined,
+      ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 780) {
+          return IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (int i = 0; i < cards.length; i++) ...[
+                  Expanded(child: cards[i]),
+                  if (i < cards.length - 1) const SizedBox(width: 12),
+                ],
+              ],
+            ),
+          );
+        }
+
+        return Column(
+          children: [
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: cards[0]),
+                  const SizedBox(width: 10),
+                  Expanded(child: cards[1]),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: cards[2]),
+                  const SizedBox(width: 10),
+                  Expanded(child: cards[3]),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _buildSummaryCard({
     required String label,
     required String value,
     required String subtitle,
-    required Color color,
+    required Color valueColor,
+    required Color iconColor,
     required Color iconBg,
     required IconData icon,
   }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
       decoration: AppTheme.cardDecoration(),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: iconBg,
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            ),
-            child: Icon(icon, color: color, size: 18),
-          ),
-          const SizedBox(width: 11),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
+          Row(
+            children: [
+              Expanded(
+                child: Text(
                   label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: AppColors.textSecondary,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: color,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(width: 8),
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                 ),
-                const SizedBox(height: 1),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    color: AppColors.textMuted,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
+                child: Icon(icon, color: iconColor, size: 16),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              color: valueColor,
+              letterSpacing: -0.3,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildDateButton(String key, String label) {
+  // ---------------------------------------------------------------------------
+  // 3. Compact Search & Filter Bar
+  // ---------------------------------------------------------------------------
+
+  Widget _buildFilterBar() {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: AppTheme.cardDecoration(),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final searchField = SizedBox(
+            height: 38,
+            child: TextField(
+              controller: _searchController,
+              onChanged: (val) {
+                _searchQuery = val;
+                _applyFilters();
+              },
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 12.5,
+              ),
+              decoration: InputDecoration(
+                hintText:
+                    'Search by invoice number, product, customer name or phone...',
+                hintStyle: const TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.textMuted,
+                ),
+                prefixIcon: const Icon(
+                  Icons.search_rounded,
+                  size: 17,
+                  color: AppColors.textMuted,
+                ),
+                prefixIconConstraints: const BoxConstraints(
+                  minWidth: 38,
+                  minHeight: 38,
+                ),
+                suffixIcon: _searchQuery.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 15),
+                        tooltip: 'Clear search',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 34,
+                          minHeight: 34,
+                        ),
+                        onPressed: () {
+                          _searchController.clear();
+                          _searchQuery = '';
+                          _applyFilters();
+                        },
+                      )
+                    : null,
+                filled: true,
+                fillColor: AppColors.background,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 9,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  borderSide: const BorderSide(color: AppColors.cardBorder),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  borderSide: const BorderSide(color: AppColors.cardBorder),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  borderSide: const BorderSide(
+                    color: AppColors.primary,
+                    width: 1.4,
+                  ),
+                ),
+              ),
+            ),
+          );
+
+          final statusControl = _SalesFilterDropdown(
+            value: _selectedPaymentStatus,
+            options: const ['All Statuses', 'Paid', 'Partially Paid', 'Unpaid'],
+            onChanged: (v) {
+              _selectedPaymentStatus = v;
+              if (v != 'All Statuses') {
+                _returnsOnly = false;
+              }
+              _applyFilters();
+            },
+          );
+
+          final methodControl = _SalesFilterDropdown(
+            value: _selectedPaymentMethod,
+            options: const ['All Methods', 'Cash', 'Bank Transfer', 'Card'],
+            onChanged: (v) {
+              _selectedPaymentMethod = v;
+              _applyFilters();
+            },
+          );
+
+          final returnsToggle = InkWell(
+            onTap: () {
+              _returnsOnly = !_returnsOnly;
+              if (_returnsOnly) {
+                _selectedPaymentStatus = 'All Statuses';
+              }
+              _applyFilters();
+            },
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            child: Container(
+              height: 38,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                color: _returnsOnly
+                    ? AppColors.dangerLight
+                    : AppColors.background,
+                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                border: Border.all(
+                  color: _returnsOnly ? AppColors.danger : AppColors.cardBorder,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.assignment_return_outlined,
+                    size: 14.5,
+                    color: _returnsOnly
+                        ? AppColors.danger
+                        : AppColors.textSecondary,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Returns ($_periodReturnsCount)',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: _returnsOnly
+                          ? FontWeight.w700
+                          : FontWeight.w600,
+                      color: _returnsOnly
+                          ? AppColors.danger
+                          : AppColors.textSecondary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+
+          final resetButton = InkWell(
+            onTap: _resetFilters,
+            borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            child: Container(
+              height: 34,
+              padding: const EdgeInsets.symmetric(horizontal: 11),
+              decoration: BoxDecoration(
+                color: AppColors.primaryLight.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                border: Border.all(
+                  color: AppColors.primary.withValues(alpha: 0.25),
+                ),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.refresh_rounded,
+                    size: 14,
+                    color: AppColors.primaryDark,
+                  ),
+                  SizedBox(width: 5),
+                  Text(
+                    'Reset Filters',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.primaryDark,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+
+          final dateSegment = Container(
+            height: 34,
+            padding: const EdgeInsets.all(2.5),
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              border: Border.all(color: AppColors.cardBorder),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildDateSegmentItem('today', 'Today'),
+                const SizedBox(width: 2),
+                _buildDateSegmentItem('week', '7 Days'),
+                const SizedBox(width: 2),
+                _buildDateSegmentItem('month', 'This Month'),
+                const SizedBox(width: 2),
+                _buildDateSegmentItem('all', 'All Time'),
+              ],
+            ),
+          );
+
+          final customDateChip = _buildCustomDateButton();
+
+          // Balanced 2-row desktop layout (fits standard laptops & wide desktops cleanly)
+          if (constraints.maxWidth >= 740) {
+            final double dropdownWidth = constraints.maxWidth >= 960
+                ? 152
+                : 138;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: searchField),
+                    const SizedBox(width: 8),
+                    SizedBox(width: dropdownWidth, child: statusControl),
+                    const SizedBox(width: 8),
+                    SizedBox(width: dropdownWidth, child: methodControl),
+                    const SizedBox(width: 8),
+                    returnsToggle,
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    dateSegment,
+                    const SizedBox(width: 8),
+                    customDateChip,
+                    const Spacer(),
+                    if (_hasActiveFilters) resetButton,
+                  ],
+                ),
+              ],
+            );
+          }
+
+          // Clean responsive tablet / narrow fallback
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              searchField,
+              const SizedBox(height: 10),
+              if (constraints.maxWidth >= 470)
+                Row(
+                  children: [
+                    Expanded(child: statusControl),
+                    const SizedBox(width: 8),
+                    Expanded(child: methodControl),
+                    const SizedBox(width: 8),
+                    returnsToggle,
+                  ],
+                )
+              else
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    SizedBox(width: 146, child: statusControl),
+                    SizedBox(width: 146, child: methodControl),
+                    returnsToggle,
+                  ],
+                ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        dateSegment,
+                        const SizedBox(width: 8),
+                        customDateChip,
+                      ],
+                    ),
+                  ),
+                  if (_hasActiveFilters) resetButton,
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildDateSegmentItem(String key, String label) {
     final active = _selectedDateFilter == key;
     return InkWell(
       onTap: () {
         _selectedDateFilter = key;
+        if (key != 'custom') {
+          _customDateRange = null;
+        }
         _applyFilters();
       },
       borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5.5),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
-          color: active ? AppColors.secondary : AppColors.background,
+          color: active ? AppColors.secondary : Colors.transparent,
           borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-          border: Border.all(
-            color: active ? AppColors.secondary : AppColors.cardBorder,
-          ),
         ),
         child: Text(
           label,
@@ -1269,26 +2045,127 @@ class _SalesScreenState extends State<SalesScreen>
     );
   }
 
+  Widget _buildCustomDateButton() {
+    final active = _selectedDateFilter == 'custom' && _customDateRange != null;
+    return InkWell(
+      onTap: _pickCustomDateRange,
+      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+      child: Container(
+        height: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 11),
+        decoration: BoxDecoration(
+          color: active ? AppColors.primaryLight : AppColors.surface,
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+          border: Border.all(
+            color: active ? AppColors.primary : AppColors.cardBorder,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.calendar_today_outlined,
+              size: 13.5,
+              color: active ? AppColors.primaryDark : AppColors.textSecondary,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              _customRangeLabel(),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                color: active ? AppColors.primaryDark : AppColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 5. Compact, Vertically Balanced Empty States
+  // ---------------------------------------------------------------------------
+
   Widget _buildEmptyState() {
     final bool hasNoSalesAtAll = _sales.isEmpty;
 
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: ErpEmptyState(
-          icon: Icons.receipt_long_outlined,
-          title: hasNoSalesAtAll
-              ? 'No sales recorded yet'
-              : 'No invoices found',
-          description: hasNoSalesAtAll
-              ? 'Complete your first sale to see invoices and sales history here.'
-              : 'No sales records match your current search or filters.',
-          actionLabel: 'New Sale',
-          onAction: _openNewSale,
+        constraints: const BoxConstraints(maxWidth: 360),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+          decoration: AppTheme.cardDecoration(),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+                  border: Border.all(color: AppColors.cardBorder),
+                ),
+                child: Icon(
+                  hasNoSalesAtAll
+                      ? Icons.receipt_long_outlined
+                      : Icons.search_off_rounded,
+                  size: 22,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                hasNoSalesAtAll
+                    ? 'No Sales Recorded Yet'
+                    : 'No Matching Invoices Found',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.secondary,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                hasNoSalesAtAll
+                    ? 'Your completed sales and invoices will appear here.'
+                    : 'Try adjusting your search or selected filters.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.textSecondary,
+                  height: 1.4,
+                ),
+              ),
+              if (!hasNoSalesAtAll) ...[
+                const SizedBox(height: 14),
+                OutlinedButton.icon(
+                  onPressed: _resetFilters,
+                  icon: const Icon(Icons.refresh_rounded, size: 15),
+                  label: const Text('Clear Filters'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primaryDark,
+                    side: const BorderSide(color: AppColors.cardBorder),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    minimumSize: const Size(0, 34),
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
   }
+
+  // ---------------------------------------------------------------------------
+  // 4. Desktop Sales Records Table
+  // ---------------------------------------------------------------------------
 
   Widget _buildInvoiceTable() {
     return Container(
@@ -1296,26 +2173,26 @@ class _SalesScreenState extends State<SalesScreen>
       clipBehavior: Clip.antiAlias,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final double tableWidth = constraints.maxWidth > 1060
+          final double tableWidth = constraints.maxWidth > 1100
               ? constraints.maxWidth
-              : 1060;
+              : 1100;
           return SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: SizedBox(
               width: tableWidth,
               child: Column(
                 children: [
-                  // Table Header (9 Recommended Columns)
+                  // Clean Table Header (9 Columns)
                   Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
+                      horizontal: 16,
+                      vertical: 11,
                     ),
                     color: AppColors.background,
                     child: const Row(
                       children: [
                         Expanded(
-                          flex: 15,
+                          flex: 14,
                           child: Text(
                             'INVOICE NUMBER',
                             style: AppTheme.tableHeaderStyle,
@@ -1324,28 +2201,25 @@ class _SalesScreenState extends State<SalesScreen>
                         Expanded(
                           flex: 15,
                           child: Text(
-                            'DATE & TIME',
-                            style: AppTheme.tableHeaderStyle,
-                          ),
-                        ),
-                        Expanded(
-                          flex: 16,
-                          child: Text(
                             'CUSTOMER',
                             style: AppTheme.tableHeaderStyle,
                           ),
                         ),
                         Expanded(
-                          flex: 20,
+                          flex: 14,
+                          child: Text('DATE', style: AppTheme.tableHeaderStyle),
+                        ),
+                        Expanded(
+                          flex: 19,
                           child: Text(
                             'ITEMS',
                             style: AppTheme.tableHeaderStyle,
                           ),
                         ),
                         Expanded(
-                          flex: 11,
+                          flex: 10,
                           child: Text(
-                            'TOTAL AMOUNT',
+                            'TOTAL',
                             textAlign: TextAlign.right,
                             style: AppTheme.tableHeaderStyle,
                           ),
@@ -1353,21 +2227,21 @@ class _SalesScreenState extends State<SalesScreen>
                         Expanded(
                           flex: 10,
                           child: Text(
-                            'PAID AMOUNT',
+                            'PAID',
                             textAlign: TextAlign.right,
                             style: AppTheme.tableHeaderStyle,
                           ),
                         ),
                         Expanded(
-                          flex: 11,
+                          flex: 10,
                           child: Text(
-                            'REMAINING',
+                            'DUE',
                             textAlign: TextAlign.right,
                             style: AppTheme.tableHeaderStyle,
                           ),
                         ),
                         Expanded(
-                          flex: 12,
+                          flex: 13,
                           child: Text(
                             'PAYMENT STATUS',
                             textAlign: TextAlign.center,
@@ -1375,7 +2249,7 @@ class _SalesScreenState extends State<SalesScreen>
                           ),
                         ),
                         SizedBox(
-                          width: 60,
+                          width: 126,
                           child: Text(
                             'ACTIONS',
                             textAlign: TextAlign.right,
@@ -1416,22 +2290,21 @@ class _SalesScreenState extends State<SalesScreen>
     final statusLabel = _paymentStatusForSale(sale);
     final statusStyle = _statusStyleForSale(sale);
     final refunded = isReturned ? _refundedForSale(sale) : 0.0;
-    final canRecordPayment =
-        !isReturned && sale.dueAmount > 0 && sale.customerId != null;
+    final canRecordPayment = !isReturned && sale.dueAmount > 0;
 
     return InkWell(
       onTap: () => _showSaleDetailModal(sale),
       hoverColor: AppColors.surfaceHover,
       child: Container(
         color: isReturned
-            ? AppColors.dangerLight.withValues(alpha: 0.25)
+            ? AppColors.dangerLight.withValues(alpha: 0.2)
             : Colors.transparent,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
         child: Row(
           children: [
-            // 1. Invoice Number
+            // 1. Invoice Number + Payment Method
             Expanded(
-              flex: 15,
+              flex: 14,
               child: Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: Column(
@@ -1442,16 +2315,17 @@ class _SalesScreenState extends State<SalesScreen>
                       style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary,
+                        color: AppColors.secondary,
                         fontFeatures: [FontFeature.tabularFigures()],
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
+                    const SizedBox(height: 1),
                     Text(
-                      sale.paymentMethod,
+                      _formatPaymentMethod(sale.paymentMethod),
                       style: const TextStyle(
-                        fontSize: 10.5,
+                        fontSize: 11,
                         color: AppColors.textMuted,
                       ),
                       maxLines: 1,
@@ -1462,27 +2336,9 @@ class _SalesScreenState extends State<SalesScreen>
               ),
             ),
 
-            // 2. Date & Time
+            // 2. Customer
             Expanded(
               flex: 15,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Text(
-                  InvoiceService.formatDateTime(sale.saleDate),
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: AppColors.textSecondary,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-
-            // 3. Customer
-            Expanded(
-              flex: 16,
               child: Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: Column(
@@ -1504,7 +2360,7 @@ class _SalesScreenState extends State<SalesScreen>
                       Text(
                         sale.customerPhone!,
                         style: const TextStyle(
-                          fontSize: 10.5,
+                          fontSize: 11,
                           color: AppColors.textMuted,
                         ),
                         maxLines: 1,
@@ -1515,9 +2371,27 @@ class _SalesScreenState extends State<SalesScreen>
               ),
             ),
 
+            // 3. Date
+            Expanded(
+              flex: 14,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Text(
+                  InvoiceService.formatDateTime(sale.saleDate),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+
             // 4. Items
             Expanded(
-              flex: 20,
+              flex: 19,
               child: Padding(
                 padding: const EdgeInsets.only(right: 10),
                 child: Column(
@@ -1536,8 +2410,8 @@ class _SalesScreenState extends State<SalesScreen>
                     Text(
                       '${sale.quantity} unit${sale.quantity == 1 ? '' : 's'}',
                       style: const TextStyle(
-                        fontSize: 10.5,
-                        color: AppColors.textSecondary,
+                        fontSize: 11,
+                        color: AppColors.textMuted,
                       ),
                     ),
                   ],
@@ -1547,7 +2421,7 @@ class _SalesScreenState extends State<SalesScreen>
 
             // 5. Total Amount
             Expanded(
-              flex: 11,
+              flex: 10,
               child: Text(
                 DashboardFormatters.currency(sale.totalAmount),
                 textAlign: TextAlign.right,
@@ -1556,7 +2430,7 @@ class _SalesScreenState extends State<SalesScreen>
                   fontWeight: FontWeight.w700,
                   color: isReturned
                       ? AppColors.textMuted
-                      : AppColors.textPrimary,
+                      : AppColors.secondary,
                   decoration: isReturned && !_isPartialRefund(sale)
                       ? TextDecoration.lineThrough
                       : null,
@@ -1571,17 +2445,20 @@ class _SalesScreenState extends State<SalesScreen>
               child: Text(
                 DashboardFormatters.currency(sale.paidAmount),
                 textAlign: TextAlign.right,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
-                  color: AppColors.textSecondary,
-                  fontFeatures: [FontFeature.tabularFigures()],
+                  fontWeight: FontWeight.w600,
+                  color: !isReturned && sale.paidAmount > 0
+                      ? AppColors.textPrimary
+                      : AppColors.textSecondary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ),
 
-            // 7. Remaining Amount
+            // 7. Due Amount
             Expanded(
-              flex: 11,
+              flex: 10,
               child: Text(
                 isReturned
                     ? DashboardFormatters.currency(0)
@@ -1600,36 +2477,17 @@ class _SalesScreenState extends State<SalesScreen>
               ),
             ),
 
-            // 8. Payment / Return Status
+            // 8. Payment Status
             Expanded(
-              flex: 12,
+              flex: 13,
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: statusStyle.bg,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      statusLabel,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        color: statusStyle.fg,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
+                  _buildStatusPill(statusLabel, statusStyle),
                   if (isReturned && refunded > 0) ...[
                     const SizedBox(height: 2),
                     Text(
-                      'Ref: ${DashboardFormatters.currency(refunded)}',
+                      'Refund: ${DashboardFormatters.currency(refunded)}',
                       style: const TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w600,
@@ -1642,120 +2500,182 @@ class _SalesScreenState extends State<SalesScreen>
               ),
             ),
 
-            // 9. Compact Actions Menu
+            // 9. Actions
             SizedBox(
-              width: 60,
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: PopupMenuButton<_InvoiceRowAction>(
-                  tooltip: 'Invoice Actions',
-                  icon: const Icon(
-                    Icons.more_horiz_rounded,
-                    size: 18,
+              width: 126,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  _rowActionIcon(
+                    icon: Icons.visibility_outlined,
+                    tooltip: 'View Details',
                     color: AppColors.textSecondary,
+                    onTap: () => _showSaleDetailModal(sale),
                   ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-                    side: const BorderSide(color: AppColors.cardBorder),
+                  _rowActionIcon(
+                    icon: Icons.print_outlined,
+                    tooltip: 'Print',
+                    color: AppColors.primary,
+                    onTap: () => _printInvoice(sale),
                   ),
-                  onSelected: (action) {
-                    switch (action) {
-                      case _InvoiceRowAction.view:
-                        _showSaleDetailModal(sale);
-                        break;
-                      case _InvoiceRowAction.print:
-                        _invoiceService.openInvoicePreview(context, sale);
-                        break;
-                      case _InvoiceRowAction.recordPayment:
-                        _openRecordPayment();
-                        break;
-                      case _InvoiceRowAction.processReturn:
-                        _processSaleReturn(sale);
-                        break;
-                    }
-                  },
-                  itemBuilder: (ctx) => [
-                    const PopupMenuItem(
-                      value: _InvoiceRowAction.view,
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.visibility_outlined,
-                            size: 16,
-                            color: AppColors.textSecondary,
-                          ),
-                          SizedBox(width: 8),
-                          Text(
-                            'View Invoice',
-                            style: TextStyle(fontSize: 12.5),
-                          ),
-                        ],
+                  _rowActionIcon(
+                    icon: Icons.picture_as_pdf_outlined,
+                    tooltip: 'View / Save PDF',
+                    color: AppColors.secondary,
+                    onTap: () => _openInvoicePdf(sale),
+                  ),
+                  PopupMenuButton<_InvoiceRowAction>(
+                    tooltip: 'More Actions',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 168),
+                    color: AppColors.surface,
+                    surfaceTintColor: Colors.transparent,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                      side: const BorderSide(color: AppColors.cardBorder),
+                    ),
+                    child: const Padding(
+                      padding: EdgeInsets.all(5),
+                      child: Icon(
+                        Icons.more_vert_rounded,
+                        size: 17,
+                        color: AppColors.textSecondary,
                       ),
                     ),
-                    const PopupMenuItem(
-                      value: _InvoiceRowAction.print,
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.print_outlined,
-                            size: 16,
-                            color: AppColors.primary,
-                          ),
-                          SizedBox(width: 8),
-                          Text(
-                            'Print Receipt',
-                            style: TextStyle(fontSize: 12.5),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (canRecordPayment)
+                    onSelected: (action) {
+                      switch (action) {
+                        case _InvoiceRowAction.view:
+                          _showSaleDetailModal(sale);
+                          break;
+                        case _InvoiceRowAction.print:
+                          _printInvoice(sale);
+                          break;
+                        case _InvoiceRowAction.pdf:
+                          _openInvoicePdf(sale);
+                          break;
+                        case _InvoiceRowAction.recordPayment:
+                          _openRecordPaymentDialog(sale);
+                          break;
+                        case _InvoiceRowAction.processReturn:
+                          _processSaleReturn(sale);
+                          break;
+                      }
+                    },
+                    itemBuilder: (ctx) => [
                       const PopupMenuItem(
-                        value: _InvoiceRowAction.recordPayment,
+                        value: _InvoiceRowAction.view,
                         child: Row(
                           children: [
                             Icon(
-                              Icons.payments_outlined,
+                              Icons.visibility_outlined,
                               size: 16,
-                              color: AppColors.success,
+                              color: AppColors.textSecondary,
                             ),
                             SizedBox(width: 8),
                             Text(
-                              'Record Payment',
+                              'View Details',
                               style: TextStyle(fontSize: 12.5),
                             ),
                           ],
                         ),
                       ),
-                    if (!isReturned) ...[
-                      const PopupMenuDivider(),
                       const PopupMenuItem(
-                        value: _InvoiceRowAction.processReturn,
+                        value: _InvoiceRowAction.print,
                         child: Row(
                           children: [
                             Icon(
-                              Icons.assignment_return_outlined,
+                              Icons.print_outlined,
                               size: 16,
-                              color: AppColors.danger,
+                              color: AppColors.primary,
                             ),
                             SizedBox(width: 8),
-                            Text(
-                              'Process Return',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: AppColors.danger,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
+                            Text('Print', style: TextStyle(fontSize: 12.5)),
                           ],
                         ),
                       ),
+                      const PopupMenuItem(
+                        value: _InvoiceRowAction.pdf,
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.picture_as_pdf_outlined,
+                              size: 16,
+                              color: AppColors.secondary,
+                            ),
+                            SizedBox(width: 8),
+                            Text('PDF', style: TextStyle(fontSize: 12.5)),
+                          ],
+                        ),
+                      ),
+                      if (canRecordPayment) ...[
+                        const PopupMenuDivider(),
+                        const PopupMenuItem(
+                          value: _InvoiceRowAction.recordPayment,
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.payments_outlined,
+                                size: 16,
+                                color: AppColors.success,
+                              ),
+                              SizedBox(width: 8),
+                              Text(
+                                'Record Payment',
+                                style: TextStyle(fontSize: 12.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (!isReturned) ...[
+                        const PopupMenuDivider(),
+                        const PopupMenuItem(
+                          value: _InvoiceRowAction.processReturn,
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.assignment_return_outlined,
+                                size: 16,
+                                color: AppColors.danger,
+                              ),
+                              SizedBox(width: 8),
+                              Text(
+                                'Process Return',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: AppColors.danger,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _rowActionIcon({
+    required IconData icon,
+    required String tooltip,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(5),
+        child: Padding(
+          padding: const EdgeInsets.all(5),
+          child: Icon(icon, size: 16, color: color),
         ),
       ),
     );
@@ -1767,4 +2687,221 @@ class _InvoiceStatusStyle {
   final Color bg;
 
   const _InvoiceStatusStyle({required this.fg, required this.bg});
+}
+
+/// Compact desktop dropdown using [OverlayPortal] so menus always open cleanly
+/// below the trigger without covering adjacent filter controls or headers.
+class _SalesFilterDropdown extends StatefulWidget {
+  final String value;
+  final List<String> options;
+  final ValueChanged<String> onChanged;
+
+  const _SalesFilterDropdown({
+    required this.value,
+    required this.options,
+    required this.onChanged,
+  });
+
+  @override
+  State<_SalesFilterDropdown> createState() => _SalesFilterDropdownState();
+}
+
+class _SalesFilterDropdownState extends State<_SalesFilterDropdown> {
+  final OverlayPortalController _overlayController = OverlayPortalController();
+  final LayerLink _layerLink = LayerLink();
+  final Object _tapRegionGroupId = Object();
+
+  bool _isHovered = false;
+  bool _isOpen = false;
+  bool _openUpward = false;
+  double _menuWidth = 148;
+
+  void _toggleMenu() {
+    if (_isOpen) {
+      _closeMenu();
+      return;
+    }
+
+    final renderBox = context.findRenderObject() as RenderBox?;
+    if (renderBox != null) {
+      final offset = renderBox.localToGlobal(Offset.zero);
+      final screenHeight = MediaQuery.sizeOf(context).height;
+      final spaceBelow = screenHeight - (offset.dy + renderBox.size.height);
+      _menuWidth = renderBox.size.width;
+      _openUpward = spaceBelow < 180;
+    }
+
+    setState(() => _isOpen = true);
+    _overlayController.show();
+  }
+
+  void _closeMenu() {
+    if (!_isOpen) return;
+    _overlayController.hide();
+    if (mounted) {
+      setState(() => _isOpen = false);
+    }
+  }
+
+  Widget _buildOverlay(BuildContext overlayContext) {
+    return Positioned(
+      left: 0,
+      top: 0,
+      width: _menuWidth,
+      child: CompositedTransformFollower(
+        link: _layerLink,
+        showWhenUnlinked: false,
+        targetAnchor: _openUpward ? Alignment.topLeft : Alignment.bottomLeft,
+        followerAnchor: _openUpward ? Alignment.bottomLeft : Alignment.topLeft,
+        offset: Offset(0, _openUpward ? -4 : 4),
+        child: TapRegion(
+          groupId: _tapRegionGroupId,
+          onTapOutside: (_) => _closeMenu(),
+          child: Material(
+            color: AppColors.surface,
+            surfaceTintColor: Colors.transparent,
+            elevation: 6,
+            shadowColor: AppColors.secondary.withValues(alpha: 0.12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              side: const BorderSide(color: AppColors.cardBorder),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: widget.options.map((opt) {
+                  final isSelected = opt == widget.value;
+                  return InkWell(
+                    onTap: () {
+                      _closeMenu();
+                      widget.onChanged(opt);
+                    },
+                    borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                    hoverColor: AppColors.surfaceHover,
+                    child: Container(
+                      height: 32,
+                      padding: const EdgeInsets.symmetric(horizontal: 9),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? AppColors.primaryLight
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              opt,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: isSelected
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: isSelected
+                                    ? AppColors.primaryDark
+                                    : AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                          if (isSelected) ...[
+                            const SizedBox(width: 6),
+                            const Icon(
+                              Icons.check_rounded,
+                              size: 14,
+                              color: AppColors.primary,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isFiltered = widget.value != widget.options.first;
+    return CompositedTransformTarget(
+      link: _layerLink,
+      child: TapRegion(
+        groupId: _tapRegionGroupId,
+        child: OverlayPortal(
+          controller: _overlayController,
+          overlayChildBuilder: _buildOverlay,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _isHovered = true),
+            onExit: (_) => setState(() => _isHovered = false),
+            child: GestureDetector(
+              onTap: _toggleMenu,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                height: 38,
+                padding: const EdgeInsets.symmetric(horizontal: 11),
+                decoration: BoxDecoration(
+                  color: isFiltered
+                      ? AppColors.primaryLight.withValues(alpha: 0.6)
+                      : AppColors.background,
+                  borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  border: Border.all(
+                    color: _isOpen
+                        ? AppColors.primary
+                        : (isFiltered
+                              ? AppColors.primary.withValues(alpha: 0.45)
+                              : (_isHovered
+                                    ? AppColors.borderStrong
+                                    : AppColors.cardBorder)),
+                    width: _isOpen ? 1.4 : 1,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        widget.value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: isFiltered
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: isFiltered
+                              ? AppColors.primaryDark
+                              : AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    AnimatedRotation(
+                      turns: _isOpen ? 0.5 : 0.0,
+                      duration: const Duration(milliseconds: 140),
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 16,
+                        color: _isOpen || isFiltered
+                            ? AppColors.primary
+                            : AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

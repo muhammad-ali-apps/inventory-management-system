@@ -214,15 +214,19 @@ class InvoiceService {
                             vertical: 3,
                           ),
                           decoration: pw.BoxDecoration(
-                            color: sale.dueAmount > 0
-                                ? amberOrange
-                                : emeraldGreen,
+                            color: sale.dueAmount <= 0
+                                ? emeraldGreen
+                                : (sale.paidAmount > 0
+                                      ? amberOrange
+                                      : roseRed),
                             borderRadius: pw.BorderRadius.circular(4),
                           ),
                           child: pw.Text(
-                            sale.dueAmount > 0
-                                ? 'PARTIAL / UDHAAR (DUE: Rs ${sale.dueAmount.toStringAsFixed(0)})'
-                                : 'PAID - ${sale.paymentMethod.toUpperCase()}',
+                            sale.dueAmount <= 0
+                                ? 'PAID - ${(sale.paymentMethod == 'Bank' ? 'BANK TRANSFER' : sale.paymentMethod.toUpperCase())}'
+                                : (sale.paidAmount > 0
+                                      ? 'PARTIALLY PAID (DUE: Rs ${sale.dueAmount.toStringAsFixed(0)})'
+                                      : 'UNPAID (DUE: Rs ${sale.dueAmount.toStringAsFixed(0)})'),
                             style: pw.TextStyle(
                               color: PdfColors.white,
                               fontSize: 8,
@@ -319,7 +323,9 @@ class InvoiceService {
                                 ),
                               ),
                               pw.Text(
-                                sale.paymentMethod,
+                                sale.paymentMethod == 'Bank'
+                                    ? 'Bank Transfer'
+                                    : sale.paymentMethod,
                                 style: pw.TextStyle(
                                   color: darkNavy,
                                   fontSize: 9,
@@ -363,7 +369,11 @@ class InvoiceService {
                                 ),
                               ),
                               pw.Text(
-                                sale.paymentStatus,
+                                sale.dueAmount <= 0
+                                    ? 'Paid'
+                                    : (sale.paidAmount > 0
+                                          ? 'Partially Paid'
+                                          : 'Unpaid'),
                                 style: pw.TextStyle(
                                   color: sale.dueAmount > 0
                                       ? amberOrange
@@ -500,6 +510,16 @@ class InvoiceService {
                                   fontWeight: pw.FontWeight.bold,
                                 ),
                               ),
+                              if (item.variantLabel != null &&
+                                  item.variantLabel!.trim().isNotEmpty)
+                                pw.Text(
+                                  item.variantLabel!.trim(),
+                                  style: pw.TextStyle(
+                                    color: primaryColor,
+                                    fontSize: 8.5,
+                                    fontWeight: pw.FontWeight.bold,
+                                  ),
+                                ),
                               if (item.sku != null && item.sku!.isNotEmpty)
                                 pw.Text(
                                   'SKU: ${item.sku}',

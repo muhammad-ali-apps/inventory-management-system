@@ -908,15 +908,11 @@ class _ProductsScreenState extends State<ProductsScreen>
                                   _categoryOptions.contains(_selectedCategory)
                                   ? _selectedCategory
                                   : 'All',
-                              items: _categoryOptions
+                              options: _categoryOptions
                                   .map(
-                                    (c) => DropdownMenuItem(
+                                    (c) => _FilterOption<String>(
                                       value: c,
-                                      child: Text(
-                                        c == 'All' ? 'All Categories' : c,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(fontSize: 12),
-                                      ),
+                                      label: c == 'All' ? 'All Categories' : c,
                                     ),
                                   )
                                   .toList(),
@@ -934,19 +930,13 @@ class _ProductsScreenState extends State<ProductsScreen>
                                   value: _brandOptions.contains(_selectedBrand)
                                       ? _selectedBrand
                                       : 'All',
-                                  items: _brandOptions
+                                  options: _brandOptions
                                       .map(
-                                        (b) => DropdownMenuItem(
+                                        (b) => _FilterOption<String>(
                                           value: b,
-                                          child: Text(
-                                            b == 'All'
-                                                ? 'All Accessory Brands'
-                                                : b,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                            ),
-                                          ),
+                                          label: b == 'All'
+                                              ? 'All Accessory Brands'
+                                              : b,
                                         ),
                                       )
                                       .toList(),
@@ -961,23 +951,15 @@ class _ProductsScreenState extends State<ProductsScreen>
                             final deviceBrandDropdown = _dropdownFilter<int?>(
                               label: 'Device Brand',
                               value: _selectedCompatBrandId,
-                              items: [
-                                const DropdownMenuItem<int?>(
+                              options: [
+                                const _FilterOption<int?>(
                                   value: null,
-                                  child: Text(
-                                    'All Device Brands',
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(fontSize: 12),
-                                  ),
+                                  label: 'All Device Brands',
                                 ),
                                 ..._deviceBrands.map(
-                                  (b) => DropdownMenuItem<int?>(
+                                  (b) => _FilterOption<int?>(
                                     value: b.id,
-                                    child: Text(
-                                      b.name,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 12),
-                                    ),
+                                    label: b.name,
                                   ),
                                 ),
                               ],
@@ -991,23 +973,15 @@ class _ProductsScreenState extends State<ProductsScreen>
                             final compatModelDropdown = _dropdownFilter<int?>(
                               label: 'Compatible Model',
                               value: _selectedCompatModelId,
-                              items: [
-                                const DropdownMenuItem<int?>(
+                              options: [
+                                const _FilterOption<int?>(
                                   value: null,
-                                  child: Text(
-                                    'All Models',
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(fontSize: 12),
-                                  ),
+                                  label: 'All Models',
                                 ),
                                 ..._filteredModelOptions.map(
-                                  (m) => DropdownMenuItem<int?>(
+                                  (m) => _FilterOption<int?>(
                                     value: m.id,
-                                    child: Text(
-                                      m.fullLabel,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 12),
-                                    ),
+                                    label: m.fullLabel,
                                   ),
                                 ),
                               ],
@@ -1020,7 +994,7 @@ class _ProductsScreenState extends State<ProductsScreen>
                             final statusDropdown = _dropdownFilter<String>(
                               label: 'Status',
                               value: _selectedStatus,
-                              items:
+                              options:
                                   const [
                                         'All',
                                         'In Stock',
@@ -1028,15 +1002,11 @@ class _ProductsScreenState extends State<ProductsScreen>
                                         'Out of Stock',
                                       ]
                                       .map(
-                                        (s) => DropdownMenuItem(
+                                        (s) => _FilterOption<String>(
                                           value: s,
-                                          child: Text(
-                                            s == 'All' ? 'All Statuses' : s,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                            ),
-                                          ),
+                                          label: s == 'All'
+                                              ? 'All Statuses'
+                                              : s,
                                         ),
                                       )
                                       .toList(),
@@ -1899,25 +1869,269 @@ class _ProductsScreenState extends State<ProductsScreen>
   Widget _dropdownFilter<T>({
     required String label,
     required T value,
-    required List<DropdownMenuItem<T>> items,
+    required List<_FilterOption<T>> options,
     required ValueChanged<T?> onChanged,
   }) {
-    return SizedBox(
-      height: 38,
-      child: DropdownButtonFormField<T>(
-        key: ValueKey('$label-$value'),
-        initialValue: value,
-        isExpanded: true,
-        decoration: InputDecoration(
-          labelText: label,
-          labelStyle: const TextStyle(fontSize: 11),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 10,
-            vertical: 0,
+    return _DesktopFilterDropdown<T>(
+      label: label,
+      value: value,
+      options: options,
+      onChanged: onChanged,
+    );
+  }
+}
+
+class _FilterOption<T> {
+  final T value;
+  final String label;
+
+  const _FilterOption({required this.value, required this.label});
+}
+
+/// Compact desktop select dropdown that always opens cleanly below its trigger
+/// box with tight item spacing instead of Material's default centered overlay.
+class _DesktopFilterDropdown<T> extends StatefulWidget {
+  final String label;
+  final T value;
+  final List<_FilterOption<T>> options;
+  final ValueChanged<T?> onChanged;
+
+  const _DesktopFilterDropdown({
+    required this.label,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+  });
+
+  @override
+  State<_DesktopFilterDropdown<T>> createState() =>
+      _DesktopFilterDropdownState<T>();
+}
+
+class _DesktopFilterDropdownState<T> extends State<_DesktopFilterDropdown<T>> {
+  final OverlayPortalController _overlayController = OverlayPortalController();
+  final LayerLink _layerLink = LayerLink();
+  final Object _tapRegionGroupId = Object();
+
+  bool _isOpen = false;
+  bool _isHovered = false;
+  bool _openUpward = false;
+  double _menuWidth = 180.0;
+
+  String get _selectedLabel {
+    for (final opt in widget.options) {
+      if (opt.value == widget.value) return opt.label;
+    }
+    return widget.options.isNotEmpty ? widget.options.first.label : '';
+  }
+
+  void _openMenu() {
+    final renderObj = context.findRenderObject();
+    if (renderObj is RenderBox && renderObj.hasSize) {
+      final topLeft = renderObj.localToGlobal(Offset.zero);
+      final size = renderObj.size;
+      final screenHeight = MediaQuery.of(context).size.height;
+      final spaceBelow = screenHeight - (topLeft.dy + size.height);
+      _openUpward = spaceBelow < 220 && topLeft.dy > spaceBelow;
+      _menuWidth = size.width < 176 ? 176.0 : size.width;
+    }
+    _overlayController.show();
+    setState(() => _isOpen = true);
+  }
+
+  void _closeMenu() {
+    if (!_isOpen && !_overlayController.isShowing) return;
+    if (_overlayController.isShowing) {
+      _overlayController.hide();
+    }
+    if (mounted && _isOpen) {
+      setState(() => _isOpen = false);
+    }
+  }
+
+  void _toggleMenu() {
+    if (_isOpen || _overlayController.isShowing) {
+      _closeMenu();
+    } else {
+      _openMenu();
+    }
+  }
+
+  Widget _buildOverlay(BuildContext overlayContext) {
+    return Positioned(
+      left: 0,
+      top: 0,
+      width: _menuWidth,
+      child: CompositedTransformFollower(
+        link: _layerLink,
+        showWhenUnlinked: false,
+        targetAnchor: _openUpward ? Alignment.topLeft : Alignment.bottomLeft,
+        followerAnchor: _openUpward ? Alignment.bottomLeft : Alignment.topLeft,
+        offset: Offset(0, _openUpward ? -4 : 4),
+        child: TapRegion(
+          groupId: _tapRegionGroupId,
+          onTapOutside: (_) => _closeMenu(),
+          child: Material(
+            color: AppColors.surface,
+            surfaceTintColor: Colors.transparent,
+            elevation: 6,
+            shadowColor: AppColors.secondary.withValues(alpha: 0.14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+              side: const BorderSide(color: AppColors.cardBorder),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 260),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: widget.options.map((opt) {
+                    final bool isSelected = opt.value == widget.value;
+                    return InkWell(
+                      onTap: () {
+                        _closeMenu();
+                        widget.onChanged(opt.value);
+                      },
+                      borderRadius: BorderRadius.circular(6),
+                      hoverColor: AppColors.surfaceHover,
+                      child: Container(
+                        height: 32,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? AppColors.primaryLight
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                opt.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: isSelected
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: isSelected
+                                      ? AppColors.primary
+                                      : AppColors.textPrimary,
+                                ),
+                              ),
+                            ),
+                            if (isSelected) ...[
+                              const SizedBox(width: 6),
+                              const Icon(
+                                Icons.check_rounded,
+                                size: 14,
+                                color: AppColors.primary,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
           ),
         ),
-        items: items,
-        onChanged: onChanged,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CompositedTransformTarget(
+      link: _layerLink,
+      child: TapRegion(
+        groupId: _tapRegionGroupId,
+        child: OverlayPortal(
+          controller: _overlayController,
+          overlayChildBuilder: _buildOverlay,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _isHovered = true),
+            onExit: (_) => setState(() => _isHovered = false),
+            child: GestureDetector(
+              onTap: _toggleMenu,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 140),
+                    height: 40,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: _isOpen
+                            ? AppColors.accent
+                            : (_isHovered
+                                  ? AppColors.borderStrong
+                                  : AppColors.cardBorder),
+                        width: _isOpen ? 1.5 : 1,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _selectedLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        AnimatedRotation(
+                          turns: _isOpen ? 0.5 : 0.0,
+                          duration: const Duration(milliseconds: 150),
+                          child: Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 18,
+                            color: _isOpen
+                                ? AppColors.primary
+                                : AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Positioned(
+                    left: 8,
+                    top: -7,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      color: AppColors.surface,
+                      child: Text(
+                        widget.label,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: _isOpen
+                              ? AppColors.primary
+                              : AppColors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

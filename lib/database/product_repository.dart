@@ -1,6 +1,14 @@
 import 'package:sqflite/sqflite.dart';
+import '../models/compatibility_models.dart';
 import '../models/product_model.dart';
 import 'database_helper.dart';
+
+class BarcodeLookupResult {
+  final Product product;
+  final SellableProductVariant? variant;
+
+  const BarcodeLookupResult({required this.product, this.variant});
+}
 
 class ProductRepository {
   final DatabaseHelper dbHelper = DatabaseHelper();
@@ -66,6 +74,44 @@ class ProductRepository {
     if (variantMatches.isNotEmpty) {
       return Product.fromMap(variantMatches.first);
     }
+    return null;
+  }
+
+  /// Resolves a scanned barcode or SKU to either an exact sellable variant
+  /// (checked first so variant barcodes add directly) or a parent product.
+  Future<BarcodeLookupResult?> findProductAndVariantByCode(String code) async {
+    final trimmed = code.trim();
+    if (trimmed.isEmpty) return null;
+    final Database db = await dbHelper.database;
+
+    // 1. Check sellable variant barcode/SKU first (case-insensitive)
+    final variantRows = await db.query(
+      'product_variants',
+      where: 'LOWER(TRIM(barcode)) = LOWER(?) OR LOWER(TRIM(sku)) = LOWER(?)',
+      whereArgs: [trimmed, trimmed],
+      limit: 1,
+    );
+    if (variantRows.isNotEmpty) {
+      final variant = SellableProductVariant.fromMap(variantRows.first);
+      if (variant.productId != null) {
+        final product = await getProductById(variant.productId!);
+        if (product != null) {
+          return BarcodeLookupResult(product: product, variant: variant);
+        }
+      }
+    }
+
+    // 2. Fallback to parent product barcode/SKU
+    final productRows = await db.query(
+      'products',
+      where: 'LOWER(TRIM(barcode)) = LOWER(?) OR LOWER(TRIM(sku)) = LOWER(?)',
+      whereArgs: [trimmed, trimmed],
+      limit: 1,
+    );
+    if (productRows.isNotEmpty) {
+      return BarcodeLookupResult(product: Product.fromMap(productRows.first));
+    }
+
     return null;
   }
 

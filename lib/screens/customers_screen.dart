@@ -10,14 +10,13 @@ import '../models/sale_model.dart';
 import '../services/shop_profile_service.dart';
 import '../utils/constants.dart';
 import '../widgets/app_shell.dart';
-import '../widgets/dashboard/common/erp_empty_state.dart';
 import '../widgets/responsive_scaffold.dart';
 
 class CustomersScreen extends StatefulWidget {
   const CustomersScreen({super.key});
 
   @override
-  _CustomersScreenState createState() => _CustomersScreenState();
+  State<CustomersScreen> createState() => _CustomersScreenState();
 }
 
 class _CustomersScreenState extends State<CustomersScreen>
@@ -707,7 +706,7 @@ class _CustomersScreenState extends State<CustomersScreen>
     final amountCtrl = TextEditingController(
       text: customer.outstandingBalance.toStringAsFixed(0),
     );
-    final notesCtrl = TextEditingController(text: 'Khata payment received');
+    final notesCtrl = TextEditingController(text: 'Payment received');
     String paymentMethod = 'Cash';
     String? amountError;
 
@@ -907,7 +906,7 @@ class _CustomersScreenState extends State<CustomersScreen>
   void _showDueReminderDialog(Customer customer) {
     final shopName = ShopProfileService().shopName;
     final message =
-        "Assalam-o-Alaikum ${customer.name} sahab,\n\nUmeed hai aap khairiyat se honge. Aap ki taraf $shopName ka kul baqaya Rs ${customer.outstandingBalance.toStringAsFixed(0)} wajib-ul-ada (Due) hai.\n\nBaraye meherbani jald az jald payment clear farma dein. Shukriya!\n\nRegards,\n$shopName";
+        'Hello ${customer.name},\n\nThis is a friendly reminder that an outstanding balance of ${DashboardFormatters.currency(customer.outstandingBalance)} is due at $shopName.\n\nPlease clear the balance at your earliest convenience. Thank you!\n\nRegards,\n$shopName';
 
     showDialog<void>(
       context: context,
@@ -1126,7 +1125,7 @@ class _CustomersScreenState extends State<CustomersScreen>
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                   subtitle: Text(
-                                    '${_dateFmt.format(s.saleDate)} • ${s.paymentMethod} • ${s.paymentStatus}',
+                                    '${_dateFmt.format(s.saleDate)} • ${s.paymentMethod == 'Bank' ? 'Bank Transfer' : s.paymentMethod} • ${s.paymentStatus == 'Udhaar' ? 'Unpaid' : (s.paymentStatus == 'Partial' ? 'Partially Paid' : s.paymentStatus)}',
                                     style: const TextStyle(
                                       fontSize: 11.5,
                                       color: AppColors.textSecondary,
@@ -1239,11 +1238,12 @@ class _CustomersScreenState extends State<CustomersScreen>
   // ---------------------------------------------------------------------------
 
   Widget _buildPageHeader(BuildContext context) {
-    final bool isWide = MediaQuery.of(context).size.width >= 900;
+    final bool isWide = MediaQuery.sizeOf(context).width >= 900;
+    final AppShellScope? shell = AppShellScope.maybeOf(context);
 
     return Container(
       height: 68,
-      padding: EdgeInsets.symmetric(horizontal: isWide ? 24 : 14),
+      padding: EdgeInsets.symmetric(horizontal: isWide ? 24 : 16),
       decoration: const BoxDecoration(
         color: AppColors.surface,
         border: Border(
@@ -1259,7 +1259,13 @@ class _CustomersScreenState extends State<CustomersScreen>
                 color: AppColors.textPrimary,
               ),
               tooltip: 'Open Navigation',
-              onPressed: () => Scaffold.maybeOf(context)?.openDrawer(),
+              onPressed: () {
+                if (shell != null) {
+                  shell.openDrawer();
+                } else {
+                  Scaffold.maybeOf(context)?.openDrawer();
+                }
+              },
             ),
             const SizedBox(width: 4),
           ],
@@ -1269,21 +1275,21 @@ class _CustomersScreenState extends State<CustomersScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Customers & Udhaar',
+                  'Customers & Balances',
                   style: TextStyle(
-                    fontSize: 17,
+                    fontSize: 17.5,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                    letterSpacing: -0.2,
+                    color: AppColors.secondary,
+                    letterSpacing: -0.25,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                SizedBox(height: 1),
+                SizedBox(height: 1.5),
                 Text(
-                  'Manage customer accounts, outstanding balances and payments.',
+                  'Manage customer accounts, balances and payments.',
                   style: TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 12,
                     color: AppColors.textSecondary,
                   ),
                   maxLines: 1,
@@ -1301,8 +1307,11 @@ class _CustomersScreenState extends State<CustomersScreen>
               backgroundColor: AppColors.primary,
               foregroundColor: Colors.white,
               elevation: 0,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              minimumSize: const Size(0, 36),
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
+              minimumSize: const Size(0, 38),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+              ),
             ),
           ),
         ],
@@ -1313,85 +1322,22 @@ class _CustomersScreenState extends State<CustomersScreen>
   Widget _buildSummaryCard({
     required String label,
     required String value,
-    required String subtitle,
+    String? subtitle,
     required Color valueColor,
     required Color iconColor,
     required Color iconBg,
     required IconData icon,
-    bool isSelected = false,
     VoidCallback? onTap,
   }) {
-    final card = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: AppTheme.cardDecoration().copyWith(
-        border: Border.all(
-          color: isSelected ? AppColors.primary : AppColors.cardBorder,
-          width: isSelected ? 1.4 : 1,
-        ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: iconBg,
-              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            ),
-            child: Icon(icon, color: iconColor, size: 18),
-          ),
-          const SizedBox(width: 11),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textSecondary,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: valueColor,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 1),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    color: AppColors.textMuted,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-
-    if (onTap == null) return card;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-        child: card,
-      ),
+    return _CustomerSummaryCard(
+      label: label,
+      value: value,
+      subtitle: subtitle,
+      valueColor: valueColor,
+      iconColor: iconColor,
+      iconBg: iconBg,
+      icon: icon,
+      onTap: onTap,
     );
   }
 
@@ -1399,14 +1345,15 @@ class _CustomersScreenState extends State<CustomersScreen>
     final active = _selectedFilter == key;
     return InkWell(
       onTap: () => _setFilter(key),
-      borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-      child: Container(
+      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
         height: 36,
-        padding: const EdgeInsets.symmetric(horizontal: 11),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: active ? AppColors.secondary : AppColors.background,
-          borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+          borderRadius: BorderRadius.circular(AppTheme.radiusMd),
           border: Border.all(
             color: active ? AppColors.secondary : AppColors.cardBorder,
           ),
@@ -1425,29 +1372,76 @@ class _CustomersScreenState extends State<CustomersScreen>
   }
 
   Widget _buildEmptyState() {
-    if (_customers.isEmpty) {
-      return Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
-          child: ErpEmptyState(
-            icon: Icons.people_outline_rounded,
-            title: 'No customers yet',
-            description:
-                'Add customers to manage their sales, payments and outstanding balances.',
-            actionLabel: 'Add Customer',
-            onAction: () => _openAddCustomerDialog(),
-          ),
-        ),
-      );
-    }
+    final bool hasNoCustomers = _customers.isEmpty;
 
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: const ErpEmptyState(
-          icon: Icons.search_off_rounded,
-          title: 'No matching customers found',
-          description: 'Try changing your search or filter.',
+        constraints: const BoxConstraints(maxWidth: 380),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+          decoration: AppTheme.cardDecoration(),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+                  border: Border.all(color: AppColors.cardBorder),
+                ),
+                child: Icon(
+                  hasNoCustomers
+                      ? Icons.people_outline_rounded
+                      : Icons.search_off_rounded,
+                  size: 22,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                hasNoCustomers
+                    ? 'No Customers Yet'
+                    : 'No Matching Customers Found',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.secondary,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                hasNoCustomers
+                    ? 'Add your first customer to manage their accounts and payments.'
+                    : 'Try changing your search or filter.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.textSecondary,
+                  height: 1.4,
+                ),
+              ),
+              if (!hasNoCustomers) ...[
+                const SizedBox(height: 14),
+                OutlinedButton.icon(
+                  onPressed: _resetFilters,
+                  icon: const Icon(Icons.refresh_rounded, size: 15),
+                  label: const Text('Clear Filters'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primaryDark,
+                    side: const BorderSide(color: AppColors.cardBorder),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    minimumSize: const Size(0, 34),
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
@@ -1674,21 +1668,39 @@ class _CustomersScreenState extends State<CustomersScreen>
                   child: Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
-                      vertical: 3,
+                      vertical: 3.5,
                     ),
                     decoration: BoxDecoration(
                       color: hasDue
                           ? AppColors.dangerLight
                           : AppColors.successLight,
-                      borderRadius: BorderRadius.circular(4),
+                      borderRadius: BorderRadius.circular(999),
                     ),
-                    child: Text(
-                      hasDue ? 'Outstanding' : 'Settled',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: hasDue ? AppColors.danger : AppColors.success,
-                      ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 5.5,
+                          height: 5.5,
+                          decoration: BoxDecoration(
+                            color: hasDue
+                                ? AppColors.danger
+                                : AppColors.success,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          hasDue ? 'With Balance' : 'No Balance',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: hasDue
+                                ? AppColors.danger
+                                : AppColors.success,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -1770,7 +1782,7 @@ class _CustomersScreenState extends State<CustomersScreen>
     final settledCustomers = _customers.length - udhaarCustomers;
 
     return ResponsiveScaffold(
-      title: 'Customers & Udhaar',
+      title: 'Customers & Balances',
       currentRoute: '/customers',
       showAppBar: false,
       customHeader: _buildPageHeader(context),
@@ -1779,72 +1791,63 @@ class _CustomersScreenState extends State<CustomersScreen>
               child: CircularProgressIndicator(color: AppColors.primary),
             )
           : Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
               child: Column(
                 children: [
-                  // 2. Three Compact Summary Cards
+                  // 2. Three Consistent Equal-Height Summary Cards
                   LayoutBuilder(
                     builder: (context, constraints) {
                       final cards = [
                         _buildSummaryCard(
                           label: 'Outstanding Balance',
                           value: DashboardFormatters.currency(_totalUdhaar),
-                          subtitle: _totalUdhaar > 0
-                              ? 'Total receivable udhaar'
-                              : 'No outstanding dues',
+                          subtitle: 'Total unpaid amount',
                           valueColor: _totalUdhaar > 0
                               ? AppColors.danger
-                              : AppColors.success,
-                          iconColor: _totalUdhaar > 0
-                              ? AppColors.danger
-                              : AppColors.success,
-                          iconBg: _totalUdhaar > 0
-                              ? AppColors.dangerLight
-                              : AppColors.successLight,
+                              : AppColors.secondary,
+                          iconColor: AppColors.primary,
+                          iconBg: AppColors.primaryLight,
                           icon: Icons.account_balance_wallet_outlined,
                           onTap: () => _setFilter('udhaar'),
                         ),
                         _buildSummaryCard(
-                          label: 'Customers with Due',
+                          label: 'Customers with Balance',
                           value: '$udhaarCustomers',
-                          subtitle: udhaarCustomers == 0
-                              ? 'All accounts settled'
-                              : 'Accounts pending payment',
                           valueColor: udhaarCustomers > 0
                               ? AppColors.warning
-                              : AppColors.textPrimary,
+                              : AppColors.secondary,
                           iconColor: udhaarCustomers > 0
                               ? AppColors.warning
-                              : AppColors.textSecondary,
+                              : AppColors.secondary,
                           iconBg: udhaarCustomers > 0
                               ? AppColors.warningLight
                               : AppColors.surfaceSubtle,
                           icon: Icons.schedule_outlined,
-                          isSelected: _selectedFilter == 'udhaar',
                           onTap: () => _setFilter('udhaar'),
                         ),
                         _buildSummaryCard(
                           label: 'Total Customers',
                           value: '${_customers.length}',
-                          subtitle: '$settledCustomers settled',
                           valueColor: AppColors.secondary,
                           iconColor: AppColors.primary,
                           iconBg: AppColors.primaryLight,
                           icon: Icons.people_outline_rounded,
-                          isSelected: _selectedFilter == 'all',
                           onTap: () => _setFilter('all'),
                         ),
                       ];
 
-                      if (constraints.maxWidth >= 660) {
-                        return Row(
-                          children: [
-                            for (int i = 0; i < cards.length; i++) ...[
-                              Expanded(child: cards[i]),
-                              if (i < cards.length - 1)
-                                const SizedBox(width: 12),
+                      if (constraints.maxWidth >= 680) {
+                        return IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (int i = 0; i < cards.length; i++) ...[
+                                Expanded(child: cards[i]),
+                                if (i < cards.length - 1)
+                                  const SizedBox(width: 12),
+                              ],
                             ],
-                          ],
+                          ),
                         );
                       }
 
@@ -1852,12 +1855,15 @@ class _CustomersScreenState extends State<CustomersScreen>
                         children: [
                           cards[0],
                           const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Expanded(child: cards[1]),
-                              const SizedBox(width: 10),
-                              Expanded(child: cards[2]),
-                            ],
+                          IntrinsicHeight(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(child: cards[1]),
+                                const SizedBox(width: 10),
+                                Expanded(child: cards[2]),
+                              ],
+                            ),
                           ),
                         ],
                       );
@@ -1876,6 +1882,7 @@ class _CustomersScreenState extends State<CustomersScreen>
                           height: 36,
                           child: TextField(
                             controller: _searchController,
+                            textAlignVertical: TextAlignVertical.center,
                             onChanged: (val) {
                               _searchQuery = val;
                               _applyFilters();
@@ -1885,12 +1892,21 @@ class _CustomersScreenState extends State<CustomersScreen>
                               fontSize: 12.5,
                             ),
                             decoration: InputDecoration(
+                              isDense: true,
                               hintText:
                                   'Search by customer name or phone number...',
+                              hintStyle: const TextStyle(
+                                fontSize: 12.5,
+                                color: AppColors.textMuted,
+                              ),
                               prefixIcon: const Icon(
                                 Icons.search_rounded,
                                 size: 17,
                                 color: AppColors.textMuted,
+                              ),
+                              prefixIconConstraints: const BoxConstraints(
+                                minWidth: 36,
+                                minHeight: 36,
                               ),
                               suffixIcon: _searchQuery.isNotEmpty
                                   ? IconButton(
@@ -1899,6 +1915,11 @@ class _CustomersScreenState extends State<CustomersScreen>
                                         size: 15,
                                       ),
                                       tooltip: 'Clear search',
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 32,
+                                        minHeight: 32,
+                                      ),
                                       onPressed: () {
                                         _searchController.clear();
                                         _searchQuery = '';
@@ -1906,8 +1927,36 @@ class _CustomersScreenState extends State<CustomersScreen>
                                       },
                                     )
                                   : null,
+                              filled: true,
+                              fillColor: AppColors.background,
                               contentPadding: const EdgeInsets.symmetric(
                                 horizontal: 10,
+                                vertical: 0,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(
+                                  AppTheme.radiusMd,
+                                ),
+                                borderSide: const BorderSide(
+                                  color: AppColors.cardBorder,
+                                ),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(
+                                  AppTheme.radiusMd,
+                                ),
+                                borderSide: const BorderSide(
+                                  color: AppColors.cardBorder,
+                                ),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(
+                                  AppTheme.radiusMd,
+                                ),
+                                borderSide: const BorderSide(
+                                  color: AppColors.primary,
+                                  width: 1.4,
+                                ),
                               ),
                             ),
                           ),
@@ -1925,18 +1974,19 @@ class _CustomersScreenState extends State<CustomersScreen>
                             ),
                             _buildFilterButton(
                               'udhaar',
-                              'Outstanding',
+                              'With Balance',
                               udhaarCustomers,
                             ),
                             _buildFilterButton(
                               'cleared',
-                              'Settled',
+                              'No Balance',
                               settledCustomers,
                             ),
                             if (_hasActiveFilters)
                               TextButton(
                                 onPressed: _resetFilters,
                                 style: TextButton.styleFrom(
+                                  foregroundColor: AppColors.primaryDark,
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 10,
                                     vertical: 6,
@@ -1951,7 +2001,7 @@ class _CustomersScreenState extends State<CustomersScreen>
                           ],
                         );
 
-                        if (constraints.maxWidth >= 820) {
+                        if (constraints.maxWidth >= 780) {
                           return Row(
                             children: [
                               Expanded(child: searchField),
@@ -1962,7 +2012,7 @@ class _CustomersScreenState extends State<CustomersScreen>
                         }
 
                         return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             searchField,
                             const SizedBox(height: 10),
@@ -1984,6 +2034,127 @@ class _CustomersScreenState extends State<CustomersScreen>
                 ],
               ),
             ),
+    );
+  }
+}
+
+/// Interactive KPI card with neutral resting border and subtle hover/focus outline.
+class _CustomerSummaryCard extends StatefulWidget {
+  final String label;
+  final String value;
+  final String? subtitle;
+  final Color valueColor;
+  final Color iconColor;
+  final Color iconBg;
+  final IconData icon;
+  final VoidCallback? onTap;
+
+  const _CustomerSummaryCard({
+    required this.label,
+    required this.value,
+    this.subtitle,
+    required this.valueColor,
+    required this.iconColor,
+    required this.iconBg,
+    required this.icon,
+    this.onTap,
+  });
+
+  @override
+  State<_CustomerSummaryCard> createState() => _CustomerSummaryCardState();
+}
+
+class _CustomerSummaryCardState extends State<_CustomerSummaryCard> {
+  bool _isHovered = false;
+  bool _isFocused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool highlight = _isHovered || _isFocused;
+    final Color borderColor = _isFocused
+        ? AppColors.primary
+        : (_isHovered ? AppColors.borderStrong : AppColors.cardBorder);
+
+    final content = AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
+      decoration: AppTheme.cardDecoration(
+        hovered: highlight,
+        borderColor: borderColor,
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: widget.iconBg,
+              borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+            ),
+            child: Icon(widget.icon, color: widget.iconColor, size: 18),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  widget.label,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSecondary,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  widget.value,
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                    color: widget.valueColor,
+                    letterSpacing: -0.25,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (widget.subtitle != null && widget.subtitle!.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    widget.subtitle!,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AppColors.textMuted,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (widget.onTap == null) return content;
+
+    return FocusableActionDetector(
+      onShowFocusHighlight: (focused) => setState(() => _isFocused = focused),
+      onShowHoverHighlight: (hovered) => setState(() => _isHovered = hovered),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: widget.onTap,
+          borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+          hoverColor: Colors.transparent,
+          child: content,
+        ),
+      ),
     );
   }
 }

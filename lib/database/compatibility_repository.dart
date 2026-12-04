@@ -1,11 +1,16 @@
+import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
 import '../models/compatibility_models.dart';
 import 'database_helper.dart';
+import 'settings_repository.dart';
 
-/// Repository managing Accessory Categories, Compatibility Device Brands &
-/// Models, Product-to-Model Mappings, and Sellable Product Variants.
+/// Repository managing Accessory Categories, Product Brands, Compatibility
+/// Device Brands & Models, Product-to-Model Mappings, and Sellable Product Variants.
 class CompatibilityRepository {
+  static const String _keyManagedBrands = 'managed_product_brands';
+
   final DatabaseHelper _dbHelper = DatabaseHelper();
+  final SettingsRepository _settingsRepo = SettingsRepository();
 
   // ---------------------------------------------------------------------------
   // Accessory Categories
@@ -414,6 +419,210 @@ class CompatibilityRepository {
         await txn.insert('product_variants', data);
       }
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Product Brands (Persisted via existing app_settings + products.brand)
+  // ---------------------------------------------------------------------------
+
+  Future<List<String>> _readStoredBrandList() async {
+    final raw = await _settingsRepo.getSetting(_keyManagedBrands);
+    if (raw != null && raw.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          return decoded
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList();
+        }
+      } catch (_) {}
+    }
+
+    // Bootstrap once from existing SQLite tables (device_brands + products.brand)
+    // without introducing hardcoded brand lists or new DB tables.
+    final db = await _dbHelper.database;
+    final seenLower = <String>{};
+    final seeded = <String>[];
+
+    void addUnique(String name) {
+      final trimmed = name.trim();
+      if (trimmed.isEmpty) return;
+      final key = trimmed.toLowerCase();
+      if (seenLower.add(key)) {
+        seeded.add(trimmed);
+      }
+    }
+
+    final productRows = await db.rawQuery('''
+      SELECT DISTINCT TRIM(brand) AS b
+      FROM products
+      WHERE brand IS NOT NULL AND TRIM(brand) != ''
+      ORDER BY b ASC
+    ''');
+    for (final row in productRows) {
+      addUnique((row['b'] ?? '').toString());
+    }
+
+    final deviceBrandRows = await db.query(
+      'device_brands',
+      columns: ['name'],
+      orderBy: 'name ASC',
+    );
+    for (final row in deviceBrandRows) {
+      addUnique((row['name'] ?? '').toString());
+    }
+
+    seeded.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    await _writeStoredBrandList(seeded);
+    return seeded;
+  }
+
+  Future<void> _writeStoredBrandList(List<String> brands) async {
+    final sorted = List<String>.from(brands)
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    await _settingsRepo.setSetting(_keyManagedBrands, jsonEncode(sorted));
+  }
+
+  /// Returns all saved product brands merged with any brand currently assigned
+  /// to products in SQLite.
+  Future<List<String>> getManagedBrands() async {
+    final stored = await _readStoredBrandList();
+    final db = await _dbHelper.database;
+    final productRows = await db.rawQuery('''
+      SELECT DISTINCT TRIM(brand) AS b
+      FROM products
+      WHERE brand IS NOT NULL AND TRIM(brand) != ''
+    ''');
+
+    final seenLower = stored.map((e) => e.toLowerCase()).toSet();
+    bool addedFromProducts = false;
+    for (final row in productRows) {
+      final name = (row['b'] ?? '').toString().trim();
+      if (name.isNotEmpty && seenLower.add(name.toLowerCase())) {
+        stored.add(name);
+        addedFromProducts = true;
+      }
+    }
+    if (addedFromProducts) {
+      await _writeStoredBrandList(stored);
+    }
+
+    stored.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return stored;
+  }
+
+  /// Returns a map of lowercase trimmed brand names to live product counts.
+  Future<Map<String, int>> getBrandProductCounts() async {
+    final db = await _dbHelper.database;
+    final rows = await db.rawQuery('''
+      SELECT LOWER(TRIM(brand)) AS brand_key, COUNT(*) AS cnt
+      FROM products
+      WHERE brand IS NOT NULL AND TRIM(brand) != ''
+      GROUP BY LOWER(TRIM(brand))
+    ''');
+    final map = <String, int>{};
+    for (final row in rows) {
+      final key = (row['brand_key'] ?? '').toString();
+      if (key.isNotEmpty) {
+        map[key] = (row['cnt'] as num?)?.toInt() ?? 0;
+      }
+    }
+    return map;
+  }
+
+  /// Counts products currently assigned to [brandName] (case-insensitive).
+  Future<int> countProductsInBrand(String brandName) async {
+    final trimmed = brandName.trim();
+    if (trimmed.isEmpty) return 0;
+    final db = await _dbHelper.database;
+    final res = await db.rawQuery(
+      'SELECT COUNT(*) AS cnt FROM products WHERE LOWER(TRIM(brand)) = LOWER(?)',
+      [trimmed],
+    );
+    return (res.first['cnt'] as num?)?.toInt() ?? 0;
+  }
+
+  /// Adds a new persistent product brand. Returns 1 on success, -1 if duplicate,
+  /// or 0 if empty.
+  Future<int> addProductBrand(String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return 0;
+    final current = await getManagedBrands();
+    if (current.any((b) => b.toLowerCase() == trimmed.toLowerCase())) {
+      return -1;
+    }
+    current.add(trimmed);
+    await _writeStoredBrandList(current);
+    return 1;
+  }
+
+  /// Renames a brand and atomically updates all products assigned to [oldName].
+  /// Returns 1 on success, -1 if duplicate, or 0 if empty.
+  Future<int> renameProductBrand({
+    required String oldName,
+    required String newName,
+  }) async {
+    final trimmedOld = oldName.trim();
+    final trimmedNew = newName.trim();
+    if (trimmedNew.isEmpty) return 0;
+
+    final current = await getManagedBrands();
+    final isSameInsensitive =
+        trimmedOld.toLowerCase() == trimmedNew.toLowerCase();
+    if (!isSameInsensitive &&
+        current.any((b) => b.toLowerCase() == trimmedNew.toLowerCase())) {
+      return -1;
+    }
+
+    final updatedList = current
+        .map((b) => b.toLowerCase() == trimmedOld.toLowerCase() ? trimmedNew : b)
+        .toList();
+    if (!updatedList.any((b) => b.toLowerCase() == trimmedNew.toLowerCase())) {
+      updatedList.add(trimmedNew);
+    }
+
+    final db = await _dbHelper.database;
+    final nowIso = DateTime.now().toIso8601String();
+    await db.rawUpdate(
+      '''
+      UPDATE products
+      SET brand = ?, updated_at = ?
+      WHERE LOWER(TRIM(brand)) = LOWER(?)
+    ''',
+      [trimmedNew, nowIso, trimmedOld],
+    );
+    await _writeStoredBrandList(updatedList);
+    return 1;
+  }
+
+  /// Safely deletes a brand without ever deleting assigned products.
+  /// Affected products are reassigned to [reassignToBrand], or cleared (NULL).
+  Future<void> deleteProductBrandSafely({
+    required String brandName,
+    String? reassignToBrand,
+  }) async {
+    final trimmed = brandName.trim();
+    final target = reassignToBrand?.trim();
+    final db = await _dbHelper.database;
+    final nowIso = DateTime.now().toIso8601String();
+
+    await db.rawUpdate(
+      '''
+      UPDATE products
+      SET brand = ?, updated_at = ?
+      WHERE LOWER(TRIM(brand)) = LOWER(?)
+    ''',
+      [
+        (target != null && target.isNotEmpty) ? target : null,
+        nowIso,
+        trimmed,
+      ],
+    );
+
+    final current = await getManagedBrands();
+    current.removeWhere((b) => b.toLowerCase() == trimmed.toLowerCase());
+    await _writeStoredBrandList(current);
   }
 }
 

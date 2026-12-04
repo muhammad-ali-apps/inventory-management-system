@@ -283,9 +283,10 @@ class _AddProductScreenState extends State<AddProductScreen> {
                                             color: AppColors.primary,
                                           ),
                                           Text(
-                                            'Add Photo',
+                                            'Photo (Optional)',
+                                            textAlign: TextAlign.center,
                                             style: TextStyle(
-                                              fontSize: 10,
+                                              fontSize: 9.5,
                                               color: AppColors.textSecondary,
                                             ),
                                           ),
@@ -697,7 +698,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
                             fontSize: 13,
                           ),
                           decoration: InputDecoration(
-                            labelText: 'Product Description / Notes',
+                            labelText: 'Product Description / Notes (Optional)',
                             hintText:
                                 'Warranty status, condition, serial notes...',
                             prefixIcon: Icon(Icons.notes_rounded),
