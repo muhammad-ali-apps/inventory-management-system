@@ -55,6 +55,8 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     'Set',
     'Pair',
     'Meter',
+    'Kg',
+    'Roll',
   ];
 
   // Section A: Product Information
@@ -126,7 +128,8 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     _selectedBrand = (p?.brand?.trim().isNotEmpty ?? false)
         ? p!.brand!.trim()
         : null;
-    _selectedUnit = _units.contains(p?.unit) ? p!.unit : 'Pcs';
+    final existingUnit = p?.unit.trim() ?? '';
+    _selectedUnit = existingUnit.isNotEmpty ? existingUnit : 'Pcs';
     _imagePath = p?.imagePath;
 
     if (p != null) {
@@ -1890,6 +1893,10 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
 
   Widget _buildUnitAndImageRow() {
     final hasImage = _imagePath != null && File(_imagePath!).existsSync();
+    final unitOptions = <String>[
+      ..._units,
+      if (!_units.contains(_selectedUnit)) _selectedUnit,
+    ];
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -1903,7 +1910,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                 initialValue: _selectedUnit,
                 isExpanded: true,
                 decoration: _inputDecoration(),
-                items: _units
+                items: unitOptions
                     .map(
                       (u) => DropdownMenuItem<String>(
                         value: u,

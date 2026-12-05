@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'core/theme/app_theme.dart';
 import 'screens/add_investment_screen.dart';
-import 'screens/add_product_screen.dart';
 import 'screens/business_profile_screen.dart';
 import 'database/database_helper.dart';
 import 'services/shop_profile_service.dart';
@@ -45,9 +44,6 @@ class MyApp extends StatelessWidget {
       switch (name) {
         case '/setup_profile':
           page = const BusinessProfileScreen();
-          break;
-        case '/add_product':
-          page = AddProductScreen();
           break;
         case '/add_investment':
           page = AddInvestmentScreen();

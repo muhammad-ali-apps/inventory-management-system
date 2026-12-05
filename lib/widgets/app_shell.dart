@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../screens/add_investment_screen.dart';
-import '../screens/add_product_screen.dart';
 import '../screens/add_sale_screen.dart';
 import '../screens/business_profile_screen.dart';
 import '../screens/customers_screen.dart';
@@ -221,7 +220,7 @@ class _AppShellState extends State<AppShell>
     _closeDrawerIfOpen();
     final normalized = AppShell.normalizeRoute(rawRoute);
 
-    // Secondary routes (e.g. /setup_profile, /add_product, /add_investment)
+    // Secondary routes (e.g. /setup_profile, /add_investment)
     if (!AppShell.isTabRoute(normalized)) {
       _contentNavigatorKey.currentState?.pushNamed(rawRoute);
       return;
@@ -345,9 +344,6 @@ class _AppShellState extends State<AppShell>
         break;
       case '/products':
         page = const ProductsScreen();
-        break;
-      case '/add_product':
-        page = AddProductScreen();
         break;
       case '/investments':
         page = const InvestmentsScreen();

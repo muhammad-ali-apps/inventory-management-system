@@ -6,6 +6,7 @@ import '../models/product_model.dart';
 import '../utils/constants.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/dashboard/common/erp_empty_state.dart';
+import '../widgets/product_form_dialog.dart';
 import '../widgets/responsive_scaffold.dart';
 
 class InStocksScreen extends StatefulWidget {
@@ -80,9 +81,12 @@ class _InStocksScreenState extends State<InStocksScreen>
   }
 
   void _openAddProduct() {
-    Navigator.pushNamed(context, '/add_product').then((_) {
-      if (mounted) _loadInStockProducts();
-    });
+    ProductFormDialog.show(
+      context,
+      onSaved: () {
+        if (mounted) _loadInStockProducts();
+      },
+    );
   }
 
   void _openPosSale() {
