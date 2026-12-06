@@ -69,7 +69,8 @@ void main() {
         final v7Path = p.join(tempDir.path, 'legacy_v7.db');
 
         // Build a genuine v7 database (no product_variants.buying_price,
-        // no purchase_returns.payable_reduced / pending_refund_amount).
+        // no purchase_returns.payable_reduced / pending_refund_amount,
+        // and no sale_returns.balance_deducted / returned_cogs).
         final v7Db = await databaseFactory.openDatabase(
           v7Path,
           options: OpenDatabaseOptions(
@@ -186,6 +187,19 @@ void main() {
                   is_returned INTEGER DEFAULT 0
                 )
               ''');
+              await db.execute('''
+                CREATE TABLE sale_returns(
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  sale_id INTEGER NOT NULL,
+                  invoice_no TEXT,
+                  customer_name TEXT,
+                  total_refund REAL NOT NULL,
+                  return_date TEXT NOT NULL,
+                  reason TEXT,
+                  items_json TEXT,
+                  FOREIGN KEY (sale_id) REFERENCES sales(id)
+                )
+              ''');
 
               await db.insert('products', {
                 'id': 10,
@@ -250,6 +264,25 @@ void main() {
                 'sale_date': '2026-02-02T12:00:00.000',
                 'is_returned': 0,
               });
+              await db.insert('sale_returns', {
+                'id': 50,
+                'sale_id': 40,
+                'invoice_no': 'INV-LEGACY-1',
+                'customer_name': 'Walk-in Customer',
+                'total_refund': 350.0,
+                'return_date': '2026-02-03T12:00:00.000',
+                'reason': 'Legacy v7 partial return',
+                'items_json': jsonEncode([
+                  {
+                    'product_id': 10,
+                    'product_name': 'Braided Cable',
+                    'unit_price': 350.0,
+                    'buying_price': 175.5,
+                    'quantity': 1,
+                    'max_stock': 15,
+                  },
+                ]),
+              });
             },
           ),
         );
@@ -261,7 +294,7 @@ void main() {
         final db = await helper.database;
 
         final ver = (await db.rawQuery('PRAGMA user_version')).first.values.first;
-        expect(ver, 8);
+        expect(ver, DatabaseHelper.schemaVersion);
         expect(await helper.runForeignKeyCheck(), isEmpty);
 
         // Verify product & variant IDs preserved and buying_price backfilled
@@ -287,6 +320,21 @@ void main() {
         expect(saleRows, hasLength(1));
         expect(saleRows.first['buying_price'], 175.5);
         expect(saleRows.first['profit'], 349.0);
+
+        // Verify v7 -> v9 added nullable sale_returns columns and preserved legacy row as NULL
+        final saleReturnCols = (await db.rawQuery('PRAGMA table_info("sale_returns")'))
+            .map((r) => r['name']?.toString())
+            .toSet();
+        expect(saleReturnCols, containsAll(['balance_deducted', 'returned_cogs']));
+        final legacyReturnRows = await db.query(
+          'sale_returns',
+          where: 'id = ?',
+          whereArgs: [50],
+        );
+        expect(legacyReturnRows, hasLength(1));
+        expect(legacyReturnRows.first['total_refund'], 350.0);
+        expect(legacyReturnRows.first['balance_deducted'], isNull);
+        expect(legacyReturnRows.first['returned_cogs'], isNull);
 
         // Modify variant 101 buying_price to a new WAC (e.g. 220.0), close,
         // and reopen v8 DB to prove migration does NOT re-run or overwrite it.

@@ -495,8 +495,29 @@ void main() {
           throwsArgumentError,
         );
 
-        // Step 2: Return remaining 2 units, passing exaggerated customerBalanceDeduct (5000)
-        // which MUST be capped to sale.dueAmount (1800) so unrelated customer debt (500) is protected!
+        // Step 2: Attempting exaggerated customerBalanceDeduct (5000 > remaining due 1800)
+        // MUST be rejected so unrelated customer debt (500) is protected!
+        await expectLater(
+          saleRepo.addSaleReturn(
+            SaleReturn(
+              saleId: saleId,
+              invoiceNo: 'INV-PARTIAL-1',
+              customerName: 'Usman',
+              totalRefund: 1800,
+              reason: 'Excessive deduction attempt',
+            ),
+            [soldItem.copyWith(quantity: 2)],
+            customerBalanceDeduct: 5000,
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          (await customerRepo.getCustomerById(customerId))!.outstandingBalance,
+          closeTo(2300, 1e-6),
+        );
+
+        // Valid Step 2: Return remaining 2 units with exact remaining cash (1800)
+        // + exact remaining attributable due (1800) = 3600.
         await saleRepo.addSaleReturn(
           SaleReturn(
             saleId: saleId,
@@ -506,7 +527,7 @@ void main() {
             reason: 'Remaining 2 units returned',
           ),
           [soldItem.copyWith(quantity: 2)],
-          customerBalanceDeduct: 5000,
+          customerBalanceDeduct: 1800,
         );
 
         // Now fully returned: is_returned = 1, Black = 6, White = 4, Parent = 10

@@ -13,7 +13,9 @@ class DatabaseHelper {
   ///       missing FK declarations for new installs, and performance indexes
   /// - v8: Per-variant buying_price for Weighted Average Cost (WAC) and
   ///       purchase_returns payable/pending-refund split columns
-  static const int schemaVersion = 8;
+  /// - v9: Nullable balance_deducted and returned_cogs on sale_returns for
+  ///       cumulative partial-return accounting without fabricating legacy values
+  static const int schemaVersion = 9;
 
   static Database? _database;
   static Future<Database>? _initializingFuture;
@@ -349,6 +351,8 @@ class DatabaseHelper {
         invoice_no TEXT,
         customer_name TEXT,
         total_refund REAL NOT NULL,
+        balance_deducted REAL,
+        returned_cogs REAL,
         return_date TEXT NOT NULL,
         reason TEXT,
         items_json TEXT,
@@ -501,6 +505,28 @@ class DatabaseHelper {
         existingColumns: returnCols,
         columnName: 'pending_refund_amount',
         columnDefinition: 'REAL NOT NULL DEFAULT 0',
+      );
+    }
+
+    // Additive v8 -> v9 migration:
+    // - Adds nullable `balance_deducted REAL` and `returned_cogs REAL` to
+    //   `sale_returns`. Existing pre-v9 rows remain NULL so unknown historical
+    //   deductions and COGS stay distinguishable from explicit 0.0 values.
+    if (oldVersion < 9) {
+      final saleReturnCols = await _getTableColumns(db, 'sale_returns');
+      await _addColumnIfMissing(
+        db,
+        tableName: 'sale_returns',
+        existingColumns: saleReturnCols,
+        columnName: 'balance_deducted',
+        columnDefinition: 'REAL',
+      );
+      await _addColumnIfMissing(
+        db,
+        tableName: 'sale_returns',
+        existingColumns: saleReturnCols,
+        columnName: 'returned_cogs',
+        columnDefinition: 'REAL',
       );
     }
   }

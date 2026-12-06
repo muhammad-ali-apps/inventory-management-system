@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
 import '../models/cart_item_model.dart';
 import '../models/compatibility_models.dart';
@@ -11,16 +12,37 @@ import 'database_helper.dart';
 class SaleReturnSummary {
   final int saleId;
   final Map<String, int> remainingQtyByKey;
+
+  /// Remaining returnable invoice value (`V_rem = max(0, T - (C_prior + B_prior))`).
   final double remainingRefundableAmount;
+
+  /// Alias for [remainingRefundableAmount] (`V_rem`).
+  double get remainingReturnableValue => remainingRefundableAmount;
+
+  /// Remaining attributable invoice due (`D_rem = max(0, D - B_prior)`, `0` for walk-in).
+  final double remainingAttributableDue;
+
+  /// Remaining recorded paid amount eligible for cash refund (`C_max = P_rem = max(0, P - C_prior)`).
+  final double remainingPaidRefundable;
+
   final bool isFullyReturned;
   final double priorRefundedTotal;
+  final double priorBalanceDeducted;
+
+  /// True when a customer-linked active sale has at least one legacy pre-v9
+  /// return row whose `balance_deducted` is `NULL` (unknown).
+  final bool hasUnknownLegacyBalanceDeduction;
 
   const SaleReturnSummary({
     required this.saleId,
     required this.remainingQtyByKey,
     required this.remainingRefundableAmount,
+    this.remainingAttributableDue = 0.0,
+    this.remainingPaidRefundable = 0.0,
     required this.isFullyReturned,
     required this.priorRefundedTotal,
+    this.priorBalanceDeducted = 0.0,
+    this.hasUnknownLegacyBalanceDeduction = false,
   });
 
   int remainingForItem(int productId, int? variantId) =>
@@ -32,6 +54,7 @@ class SaleRepository {
   final CustomerRepository _customerRepo = CustomerRepository();
 
   static const double _amountTolerance = 0.01;
+  static const double _zeroEpsilon = 1e-9;
 
   String _itemKey(int productId, int? variantId) =>
       '$productId:${variantId ?? 0}';
@@ -352,8 +375,65 @@ class SaleRepository {
     return id;
   }
 
+  /// Extracts verified historical unit cost snapshots per `(productId:variantId)`
+  /// directly from the raw `sales` row / `sales.items_json` without silently
+  /// coercing missing JSON `buying_price` keys to `0.0`.
+  ///
+  /// Returns `null` for any key whose historical cost snapshot is missing,
+  /// non-numeric, or negative.
+  Map<String, double?> _extractOriginalUnitCostSnapshots(
+    Map<String, Object?> rawSaleRow,
+    Sale originalSale,
+  ) {
+    final result = <String, double?>{};
+    final rawJson = originalSale.itemsJson;
+    if (rawJson != null && rawJson.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawJson);
+        if (decoded is List && decoded.isNotEmpty) {
+          for (final entry in decoded) {
+            if (entry is! Map) continue;
+            final map = Map<String, dynamic>.from(entry);
+            final pid = (map['product_id'] as num?)?.toInt() ?? 0;
+            final vid = (map['variant_id'] as num?)?.toInt();
+            final key = _itemKey(pid, vid);
+            if (!map.containsKey('buying_price') ||
+                map['buying_price'] is! num) {
+              result[key] = null;
+              continue;
+            }
+            final cost = (map['buying_price'] as num).toDouble();
+            if (cost.isNaN || cost.isInfinite || cost < 0.0) {
+              result[key] = null;
+            } else {
+              result[key] = cost;
+            }
+          }
+          return result;
+        }
+      } catch (_) {
+        // Fall through to raw sale row fallback
+      }
+    }
+
+    if (originalSale.productId > 0) {
+      final rawCost = rawSaleRow['buying_price'];
+      final key = _itemKey(originalSale.productId, null);
+      if (rawCost is num) {
+        final cost = rawCost.toDouble();
+        result[key] = (cost.isNaN || cost.isInfinite || cost < 0.0)
+            ? null
+            : cost;
+      } else {
+        result[key] = null;
+      }
+    }
+    return result;
+  }
+
   /// Computes remaining returnable quantities per `(productId, variantId)` and
-  /// remaining refundable total for an existing sale.
+  /// cumulative remaining returnable value (`V_rem`), attributable due (`D_rem`),
+  /// and cash refund ceiling (`P_rem`, Policy 1) for an existing sale.
   Future<SaleReturnSummary> getSaleReturnSummary(
     int saleId, {
     DatabaseExecutor? executor,
@@ -386,10 +466,17 @@ class SaleRepository {
 
     final priorQtyByKey = <String, int>{};
     double priorRefunded = 0.0;
+    double priorBalanceDeducted = 0.0;
+    bool hasUnknownLegacyBalanceDeduction = false;
     bool legacyFullReturnExists = false;
 
     for (final prior in priorReturns) {
       priorRefunded += prior.totalRefund;
+      if (prior.balanceDeducted != null) {
+        priorBalanceDeducted += prior.balanceDeducted!;
+      } else if (originalSale.customerId != null) {
+        hasUnknownLegacyBalanceDeduction = true;
+      }
       final priorItems = prior.returnedItems;
       if (priorItems.isNotEmpty) {
         for (final pi in priorItems) {
@@ -409,8 +496,12 @@ class SaleRepository {
         saleId: saleId,
         remainingQtyByKey: {for (final k in originalQtyByKey.keys) k: 0},
         remainingRefundableAmount: 0.0,
+        remainingAttributableDue: 0.0,
+        remainingPaidRefundable: 0.0,
         isFullyReturned: true,
         priorRefundedTotal: priorRefunded,
+        priorBalanceDeducted: priorBalanceDeducted,
+        hasUnknownLegacyBalanceDeduction: hasUnknownLegacyBalanceDeduction,
       );
     }
 
@@ -423,27 +514,43 @@ class SaleRepository {
       if (safeRem > 0) allZero = false;
     }
 
-    final rawRemRefund = originalSale.totalAmount - priorRefunded;
-    final remRefund = rawRemRefund > 0.009 ? rawRemRefund : 0.0;
+    final double rawVRem =
+        originalSale.totalAmount - (priorRefunded + priorBalanceDeducted);
+    final double vRem = rawVRem > 0.009 ? rawVRem : 0.0;
+
+    final double rawDRem = originalSale.customerId == null
+        ? 0.0
+        : (originalSale.dueAmount - priorBalanceDeducted);
+    final double dRem = rawDRem > 0.009 ? rawDRem : 0.0;
+
+    final double rawPRem = originalSale.paidAmount - priorRefunded;
+    final double pRem = rawPRem > 0.009 ? rawPRem : 0.0;
 
     return SaleReturnSummary(
       saleId: saleId,
       remainingQtyByKey: remainingByKey,
-      remainingRefundableAmount: remRefund,
+      remainingRefundableAmount: vRem,
+      remainingAttributableDue: dRem,
+      remainingPaidRefundable: pRem,
       isFullyReturned: allZero,
       priorRefundedTotal: priorRefunded,
+      priorBalanceDeducted: priorBalanceDeducted,
+      hasUnknownLegacyBalanceDeduction: hasUnknownLegacyBalanceDeduction,
     );
   }
 
   /// Records a full or partial Sale Return & Refund atomically:
   /// - Validates original sale existence, item membership, and remaining
   ///   returnable quantities (preventing duplicate and excessive returns).
-  /// - Validates refund total against remaining refundable amount.
+  /// - Enforces Policy 1 cash refund ceiling (`totalRefund <= P_rem`),
+  ///   cumulative attributable due limit (`balanceDeduct <= D_rem`), live
+  ///   customer balance validation (no silent flooring), and combined economic
+  ///   reversal limit (`totalRefund + balanceDeduct <= V_rem + 0.01`).
+  /// - Computes and persists `returned_cogs` strictly from original sale
+  ///   item cost snapshots (preserving `null` when historical cost is missing).
   /// - Restocks exact product/variant quantities without altering historical
   ///   sale cost or profit snapshots.
-  /// - Marks `sales.is_returned = 1` once all original quantities are returned
-  ///   (preserving partial-return continuity while remaining units exist).
-  /// - Caps customer balance deduction at the sale's due amount.
+  /// - Marks `sales.is_returned = 1` once all original quantities are returned.
   Future<int> addSaleReturn(
     SaleReturn ret,
     List<CartItem> itemsToRestock, {
@@ -483,12 +590,17 @@ class SaleRepository {
         ret.totalRefund < 0) {
       throw ArgumentError('Return refund amount cannot be negative.');
     }
-    if (customerBalanceDeduct != null &&
-        (customerBalanceDeduct.isNaN ||
-            customerBalanceDeduct.isInfinite ||
-            customerBalanceDeduct < 0)) {
+    final double requestedRefund =
+        ret.totalRefund <= _zeroEpsilon ? 0.0 : ret.totalRefund;
+    final double rawBalanceDeduct =
+        customerBalanceDeduct ?? ret.balanceDeducted ?? 0.0;
+    if (rawBalanceDeduct.isNaN ||
+        rawBalanceDeduct.isInfinite ||
+        rawBalanceDeduct < 0) {
       throw ArgumentError('Customer balance deduction cannot be negative.');
     }
+    final double requestedBalanceDeduct =
+        rawBalanceDeduct <= _zeroEpsilon ? 0.0 : rawBalanceDeduct;
 
     for (final item in itemsToRestock) {
       if (item.quantity <= 0) {
@@ -507,23 +619,124 @@ class SaleRepository {
     if (saleRows.isEmpty) {
       throw StateError('Original sale id ${ret.saleId} not found.');
     }
-    final originalSale = Sale.fromMap(saleRows.first);
+    final rawSaleRow = saleRows.first;
+    final originalSale = Sale.fromMap(rawSaleRow);
     final summary = await getSaleReturnSummary(ret.saleId, executor: txn);
 
     if (summary.isFullyReturned) {
       throw StateError('This sale has already been fully returned.');
     }
 
-    // Validate refund amount does not exceed remaining refundable amount
-    if (originalSale.totalAmount > 0 &&
-        ret.totalRefund >
-            summary.remainingRefundableAmount + _amountTolerance) {
+    // 1. Validate customer balance eligibility & legacy ambiguity (strict: any
+    //    positive monetary amount > _zeroEpsilon is rejected, not <= 0.01)
+    if (originalSale.customerId == null &&
+        requestedBalanceDeduct > _zeroEpsilon) {
       throw ArgumentError(
-        'Refund amount exceeds the remaining refundable amount for this sale.',
+        'Walk-in sales have no customer balance to deduct.',
+      );
+    }
+    if (summary.hasUnknownLegacyBalanceDeduction &&
+        requestedBalanceDeduct > _zeroEpsilon) {
+      throw StateError(
+        'Cannot automatically deduct customer balance because a legacy return '
+        'on this invoice has an unrecorded balance deduction.',
       );
     }
 
-    // Aggregate requested return quantities per (productId, variantId)
+    // 2. Enforce Policy 1 cash refund ceiling (`C_max = P_rem`), attributable
+    //    due ceiling (`D_rem`), and combined economic limit (`V_rem`).
+    //    Zero ceilings reject any positive request (> _zeroEpsilon); positive
+    //    ceilings allow <= _amountTolerance (0.01) rounding and clamp to the
+    //    exact ceiling so persisted return amounts match applied ledger deltas.
+    if (requestedRefund > _zeroEpsilon &&
+        (summary.remainingPaidRefundable <= _zeroEpsilon ||
+            requestedRefund >
+                summary.remainingPaidRefundable + _amountTolerance)) {
+      throw ArgumentError(
+        'Cash refund (${requestedRefund.toStringAsFixed(2)}) exceeds the '
+        'remaining recorded paid amount (${summary.remainingPaidRefundable.toStringAsFixed(2)}) for this invoice.',
+      );
+    }
+    if (requestedBalanceDeduct > _zeroEpsilon &&
+        (summary.remainingAttributableDue <= _zeroEpsilon ||
+            requestedBalanceDeduct >
+                summary.remainingAttributableDue + _amountTolerance)) {
+      throw ArgumentError(
+        'Balance deduction (${requestedBalanceDeduct.toStringAsFixed(2)}) '
+        'exceeds the remaining attributable due (${summary.remainingAttributableDue.toStringAsFixed(2)}) for this invoice.',
+      );
+    }
+    final double requestedCombined = requestedRefund + requestedBalanceDeduct;
+    if (originalSale.totalAmount > 0 &&
+        requestedCombined > _zeroEpsilon &&
+        (summary.remainingReturnableValue <= _zeroEpsilon ||
+            requestedCombined >
+                summary.remainingReturnableValue + _amountTolerance)) {
+      throw ArgumentError(
+        'Combined cash refund and balance deduction (${requestedCombined.toStringAsFixed(2)}) '
+        'exceeds the remaining returnable value (${summary.remainingReturnableValue.toStringAsFixed(2)}) for this invoice.',
+      );
+    }
+
+    double appliedRefund = requestedRefund > summary.remainingPaidRefundable
+        ? summary.remainingPaidRefundable
+        : requestedRefund;
+    double appliedBalanceDeduct =
+        requestedBalanceDeduct > summary.remainingAttributableDue
+        ? summary.remainingAttributableDue
+        : requestedBalanceDeduct;
+
+    // 3. Validate live customer aggregate balance BEFORE any stock/table writes
+    //    and clamp within-tolerance deduction to liveBalance so persisted
+    //    balance_deducted equals the exact customer balance reduction.
+    if (originalSale.customerId != null &&
+        appliedBalanceDeduct > _zeroEpsilon) {
+      final custRows = await txn.query(
+        'customers',
+        columns: ['id', 'name', 'outstanding_balance'],
+        where: 'id = ?',
+        whereArgs: [originalSale.customerId],
+        limit: 1,
+      );
+      if (custRows.isEmpty) {
+        throw StateError('Customer id ${originalSale.customerId} not found.');
+      }
+      final liveBalance =
+          (custRows.first['outstanding_balance'] as num?)?.toDouble() ?? 0.0;
+      if (liveBalance <= _zeroEpsilon ||
+          appliedBalanceDeduct > liveBalance + _amountTolerance) {
+        throw StateError(
+          'Cannot deduct ${appliedBalanceDeduct.toStringAsFixed(2)} from customer '
+          'balance: live outstanding balance is only ${liveBalance.toStringAsFixed(2)}.',
+        );
+      }
+      if (appliedBalanceDeduct > liveBalance) {
+        appliedBalanceDeduct = liveBalance;
+      }
+    }
+
+    // Ensure clamped sum never exceeds remainingReturnableValue (`V_rem`)
+    if (originalSale.totalAmount > 0 &&
+        appliedRefund + appliedBalanceDeduct >
+            summary.remainingReturnableValue) {
+      final double excess =
+          (appliedRefund + appliedBalanceDeduct) -
+          summary.remainingReturnableValue;
+      if (appliedBalanceDeduct >= excess) {
+        appliedBalanceDeduct -= excess;
+      } else {
+        final double remainingExcess = excess - appliedBalanceDeduct;
+        appliedBalanceDeduct = 0.0;
+        appliedRefund = (appliedRefund - remainingExcess)
+            .clamp(0.0, summary.remainingPaidRefundable)
+            .toDouble();
+      }
+    }
+    if (appliedRefund <= _zeroEpsilon) appliedRefund = 0.0;
+    if (appliedBalanceDeduct <= _zeroEpsilon) appliedBalanceDeduct = 0.0;
+    final double combinedReversal = appliedRefund + appliedBalanceDeduct;
+
+    // 4. Aggregate & validate requested return quantities per (productId, variantId)
     final requestedQtyByKey = <String, int>{};
     final representativeByKey = <String, CartItem>{};
     for (final item in itemsToRestock) {
@@ -532,8 +745,6 @@ class SaleRepository {
       representativeByKey.putIfAbsent(key, () => item);
     }
 
-    // Validate every requested item belongs to original sale and does not
-    // exceed remaining returnable quantity
     for (final entry in requestedQtyByKey.entries) {
       final item = representativeByKey[entry.key]!;
       if (!summary.remainingQtyByKey.containsKey(entry.key)) {
@@ -554,6 +765,23 @@ class SaleRepository {
       }
     }
 
+    // 5. Compute returned COGS strictly from original sale historical cost snapshots
+    final origCostByKey = _extractOriginalUnitCostSnapshots(
+      rawSaleRow,
+      originalSale,
+    );
+    double? computedReturnedCogs = 0.0;
+    for (final item in itemsToRestock) {
+      final key = _itemKey(item.productId, item.variantId);
+      final origUnitCost = origCostByKey[key];
+      if (origUnitCost == null) {
+        computedReturnedCogs = null;
+        break;
+      }
+      computedReturnedCogs =
+          computedReturnedCogs! + (origUnitCost * item.quantity);
+    }
+
     // Determine whether this return completes returning all items on the sale
     bool allItemsNowReturned = summary.remainingQtyByKey.isNotEmpty;
     for (final entry in summary.remainingQtyByKey.entries) {
@@ -565,9 +793,9 @@ class SaleRepository {
     }
 
     final nowIso = DateTime.now().toIso8601String();
-    final normalizedReturnedItems = <CartItem>[];
+    final normalizedReturnedItemMaps = <Map<String, dynamic>>[];
 
-    // 1. Restock products and exact variants back into inventory
+    // 6. Restock products and exact variants back into inventory
     for (final item in itemsToRestock) {
       final productRows = await txn.query(
         'products',
@@ -613,60 +841,65 @@ class SaleRepository {
         );
       }
 
-      normalizedReturnedItems.add(
-        item.copyWith(
-          productName: item.productName.trim().isNotEmpty
-              ? item.productName.trim()
-              : dbProductName,
-        ),
+      final key = _itemKey(item.productId, item.variantId);
+      final origUnitCost = origCostByKey[key];
+      final normalizedItem = item.copyWith(
+        productName: item.productName.trim().isNotEmpty
+            ? item.productName.trim()
+            : dbProductName,
+        buyingPrice: origUnitCost ?? 0.0,
       );
+      final itemMap = normalizedItem.toMap();
+      if (origUnitCost == null) {
+        // Omit unverified cost/profit keys so unknown original cost is never
+        // persisted as a misleading verified 0.0 snapshot in items_json.
+        itemMap.remove('buying_price');
+        itemMap.remove('profit');
+      }
+      normalizedReturnedItemMaps.add(itemMap);
     }
 
-    // 2. Persist sale_returns record with exact returned items snapshot
-    ret.itemsJson = CartItem.encodeList(normalizedReturnedItems);
+    // 7. Persist sale_returns record with exact clamped refund, balance_deducted, and returned_cogs
+    ret.totalRefund = appliedRefund;
+    ret.balanceDeducted = appliedBalanceDeduct;
+    ret.returnedCogs = computedReturnedCogs;
+    ret.itemsJson = jsonEncode(normalizedReturnedItemMaps);
     final id = await txn.insert('sale_returns', ret.toMap());
 
-    // 3. Mark sale as returned once all original quantities are returned
+    // 8. Mark sale as returned once all original quantities are returned
     if (allItemsNowReturned) {
       await txn.rawUpdate('UPDATE sales SET is_returned = 1 WHERE id = ?', [
         ret.saleId,
       ]);
     }
 
-    // 4. Adjust customer balance & total_spent safely (capped to sale due)
-    if (originalSale.customerId != null) {
-      final double cappedBalanceDeduct =
-          (customerBalanceDeduct != null && customerBalanceDeduct > 0)
-          ? (customerBalanceDeduct > originalSale.dueAmount
-                ? originalSale.dueAmount
-                : customerBalanceDeduct)
-          : 0.0;
-      final double spentReduction = ret.totalRefund > 0
-          ? ret.totalRefund
-          : cappedBalanceDeduct;
-      if (cappedBalanceDeduct > 0 || spentReduction > 0) {
-        await _customerRepo.adjustCustomerBalance(
-          originalSale.customerId!,
-          -cappedBalanceDeduct,
-          -spentReduction,
-          executor: txn,
-        );
-      }
+    // 9. Update customer ledger strictly without silent flooring
+    if (originalSale.customerId != null && combinedReversal > 0) {
+      await _customerRepo.applyStrictBalanceDeduction(
+        customerId: originalSale.customerId!,
+        balanceDeduct: appliedBalanceDeduct,
+        spentDeduct: combinedReversal,
+        tolerance: _amountTolerance,
+        executor: txn,
+      );
     }
 
     return id;
   }
 
   /// Records a payment against an existing unpaid or partially paid invoice,
-  /// updating the sale's paid/due/status fields and (when linked to a customer)
-  /// recording a matching customer payment and reducing their outstanding balance.
+  /// accounting for previous partial-return balance deductions so an invoice
+  /// can never be over-collected or paid after its attributable due is cleared.
   Future<void> recordInvoicePayment({
     required Sale sale,
     required double amount,
     required String paymentMethod,
     String? notes,
   }) async {
-    if (sale.id == null || sale.isReturned == 1 || amount <= 0) return;
+    if (sale.id == null) return;
+    if (amount.isNaN || amount.isInfinite || amount <= 0) {
+      throw ArgumentError('Payment amount must be greater than 0.');
+    }
 
     final Database db = await dbHelper.database;
     final nowIso = DateTime.now().toIso8601String();
@@ -678,18 +911,93 @@ class SaleRepository {
         whereArgs: [sale.id],
         limit: 1,
       );
-      if (rows.isEmpty) return;
+      if (rows.isEmpty) {
+        throw StateError('Invoice id ${sale.id} not found.');
+      }
 
       final current = Sale.fromMap(rows.first);
-      if (current.isReturned == 1 || current.dueAmount <= 0) return;
+      if (current.isReturned == 1) {
+        throw StateError('Cannot record payment against a returned invoice.');
+      }
 
-      final double applied = amount > current.dueAmount
-          ? current.dueAmount
+      final priorRows = await txn.query(
+        'sale_returns',
+        where: 'sale_id = ?',
+        whereArgs: [sale.id],
+      );
+      final priorReturns = priorRows.map(SaleReturn.fromMap).toList();
+      if (current.customerId != null &&
+          priorReturns.any((r) => r.balanceDeducted == null)) {
+        throw StateError(
+          'Cannot record automatic invoice payment because a legacy return on '
+          'this invoice has an unrecorded balance deduction.',
+        );
+      }
+
+      final double priorBalanceDeducted = priorReturns.fold<double>(
+        0.0,
+        (sum, r) => sum + (r.balanceDeducted ?? 0.0),
+      );
+      final double rawRemainingDue = current.dueAmount - priorBalanceDeducted;
+      final double remainingAttributableDue =
+          rawRemainingDue > 0.009 ? rawRemainingDue : 0.0;
+
+      if (remainingAttributableDue <= 0) {
+        throw StateError(
+          'This invoice has no remaining attributable due to collect.',
+        );
+      }
+      if (amount > remainingAttributableDue + _amountTolerance) {
+        throw ArgumentError(
+          'Payment amount (${amount.toStringAsFixed(2)}) exceeds remaining '
+          'attributable due (${remainingAttributableDue.toStringAsFixed(2)}) for this invoice.',
+        );
+      }
+
+      double applied = amount > remainingAttributableDue
+          ? remainingAttributableDue
           : amount;
+
+      if (current.customerId != null) {
+        final custRows = await txn.query(
+          'customers',
+          columns: ['id', 'outstanding_balance'],
+          where: 'id = ?',
+          whereArgs: [current.customerId],
+          limit: 1,
+        );
+        if (custRows.isEmpty) {
+          throw StateError('Customer id ${current.customerId} not found.');
+        }
+        final liveBalance =
+            (custRows.first['outstanding_balance'] as num?)?.toDouble() ?? 0.0;
+        if (liveBalance <= _zeroEpsilon ||
+            applied > liveBalance + _amountTolerance) {
+          throw StateError(
+            'Cannot collect ${applied.toStringAsFixed(2)} from customer '
+            'balance: live outstanding balance is only ${liveBalance.toStringAsFixed(2)}.',
+          );
+        }
+        if (applied > liveBalance) {
+          applied = liveBalance;
+        }
+      }
+
       final double newPaid = current.paidAmount + applied;
       final double rawDue = current.dueAmount - applied;
-      final double newDue = rawDue < 0.01 ? 0.0 : rawDue;
-      final String newStatus = newDue <= 0 ? 'Paid' : 'Partial';
+      final double newDue = rawDue < 0.005 ? 0.0 : rawDue;
+      final double remainingAfter = remainingAttributableDue - applied;
+      final String newStatus = remainingAfter < 0.01 ? 'Paid' : 'Partial';
+
+      if (current.customerId != null) {
+        await _customerRepo.applyStrictBalanceDeduction(
+          customerId: current.customerId!,
+          balanceDeduct: applied,
+          spentDeduct: 0.0,
+          tolerance: _amountTolerance,
+          executor: txn,
+        );
+      }
 
       await txn.update(
         'sales',
@@ -720,15 +1028,6 @@ class SaleRepository {
           'notes': combinedNotes,
           'created_at': nowIso,
         });
-
-        await txn.rawUpdate(
-          '''
-          UPDATE customers
-          SET outstanding_balance = MAX(0, outstanding_balance - ?)
-          WHERE id = ?
-        ''',
-          [applied, current.customerId],
-        );
       }
     });
   }

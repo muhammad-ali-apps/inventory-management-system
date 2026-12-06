@@ -300,7 +300,7 @@ void main() {
               saleId: saleId,
               invoiceNo: 'INV-RET-1',
               customerName: 'Sara',
-              totalRefund: 600,
+              totalRefund: 0,
             ),
             [cartItem],
             customerBalanceDeduct: 600,

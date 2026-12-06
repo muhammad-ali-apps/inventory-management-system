@@ -79,6 +79,69 @@ class CustomerRepository {
     ''', [balanceDelta, spentDelta, customerId]);
   }
 
+  /// Strictly deducts [balanceDeduct] from a customer's `outstanding_balance`
+  /// and [spentDeduct] from `total_spent` inside an active transaction without
+  /// silently flooring invalid negative balances.
+  ///
+  /// Throws [StateError] if the customer does not exist or if [balanceDeduct]
+  /// exceeds the customer's live `outstanding_balance` beyond [tolerance].
+  Future<void> applyStrictBalanceDeduction({
+    required int customerId,
+    required double balanceDeduct,
+    double spentDeduct = 0.0,
+    double tolerance = 0.01,
+    required DatabaseExecutor executor,
+  }) async {
+    if (balanceDeduct.isNaN || balanceDeduct.isInfinite || balanceDeduct < 0) {
+      throw ArgumentError('Balance deduction cannot be negative.');
+    }
+    if (spentDeduct.isNaN || spentDeduct.isInfinite || spentDeduct < 0) {
+      throw ArgumentError('Total spent reduction cannot be negative.');
+    }
+
+    final rows = await executor.query(
+      'customers',
+      columns: ['id', 'name', 'outstanding_balance', 'total_spent'],
+      where: 'id = ?',
+      whereArgs: [customerId],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw StateError('Customer id $customerId does not exist.');
+    }
+
+    final row = rows.first;
+    final name = (row['name'] ?? 'Customer #$customerId').toString();
+    final liveBalance =
+        (row['outstanding_balance'] as num?)?.toDouble() ?? 0.0;
+    final liveSpent = (row['total_spent'] as num?)?.toDouble() ?? 0.0;
+
+    if (balanceDeduct > liveBalance + tolerance) {
+      throw StateError(
+        'Cannot deduct ${balanceDeduct.toStringAsFixed(2)} from "$name": '
+        'live outstanding balance is only ${liveBalance.toStringAsFixed(2)}.',
+      );
+    }
+
+    final rawNextBalance = liveBalance - balanceDeduct;
+    final nextBalance = rawNextBalance < 0.005 ? 0.0 : rawNextBalance;
+    final rawNextSpent = liveSpent - spentDeduct;
+    final nextSpent = rawNextSpent < 0.005 ? 0.0 : rawNextSpent;
+
+    final updated = await executor.rawUpdate(
+      '''
+      UPDATE customers
+      SET outstanding_balance = ?,
+          total_spent = ?
+      WHERE id = ?
+    ''',
+      [nextBalance, nextSpent, customerId],
+    );
+    if (updated != 1) {
+      throw StateError('Failed to update balance for customer id $customerId.');
+    }
+  }
+
   // Record customer payment (Khata Vasooli) atomically
   Future<int> recordPayment(CustomerPayment payment) async {
     final Database db = await dbHelper.database;
