@@ -7,6 +7,7 @@ import '../models/dashboard_models.dart';
 import '../models/product_model.dart';
 import '../utils/constants.dart';
 import '../utils/costing_utils.dart';
+import '../utils/stock_utils.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/dashboard/common/erp_empty_state.dart';
 import '../widgets/product_form_dialog.dart';
@@ -62,9 +63,16 @@ class _InStocksScreenState extends State<InStocksScreen>
       final allProducts = results[0] as List<Product>;
       final variantsMap = results[1] as Map<int, List<SellableProductVariant>>;
 
+      int effStock(Product product) => StockUtils.effectiveStock(
+        product,
+        product.id != null
+            ? (variantsMap[product.id!] ?? const <SellableProductVariant>[])
+            : const <SellableProductVariant>[],
+      );
+
       final inStock =
-          allProducts.where((product) => product.currentQuantity > 0).toList()
-            ..sort((a, b) => b.currentQuantity.compareTo(a.currentQuantity));
+          allProducts.where((product) => StockUtils.isInStock(effStock(product))).toList()
+            ..sort((a, b) => effStock(b).compareTo(effStock(a)));
 
       setState(() {
         _allProducts = allProducts;
@@ -575,9 +583,17 @@ class _InStocksScreenState extends State<InStocksScreen>
     );
   }
 
+  int _effectiveStock(Product product) {
+    final productVariants = product.id != null
+        ? (_variantsMap[product.id!] ?? const <SellableProductVariant>[])
+        : const <SellableProductVariant>[];
+    return StockUtils.effectiveStock(product, productVariants);
+  }
+
   Widget _buildInventoryRow(Product product) {
-    final isLowStock = product.currentQuantity <= product.minStockLevel;
-    final isOverStock = product.currentQuantity > product.maxStockLevel;
+    final effQty = _effectiveStock(product);
+    final isLowStock = StockUtils.isLowStock(effQty, product.minStockLevel);
+    final isOverStock = StockUtils.isOverStock(effQty, product.maxStockLevel);
 
     final String statusLabel;
     final Color statusFg;
@@ -729,7 +745,7 @@ class _InStocksScreenState extends State<InStocksScreen>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      '${product.currentQuantity} ${product.unit}',
+                      '$effQty ${product.unit}',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -871,11 +887,13 @@ class _InStocksScreenState extends State<InStocksScreen>
     final filteredProducts = _getFilteredProducts(_inStockProducts);
     final availableUnits = _inStockProducts.fold<int>(
       0,
-      (sum, item) => sum + item.currentQuantity,
+      (sum, item) => sum + _effectiveStock(item),
     );
-    final lowStockCount = _allProducts
-        .where((item) => item.currentQuantity <= item.minStockLevel)
-        .length;
+    final lowStockCount = _allProducts.where((item) {
+      final qty = _effectiveStock(item);
+      return StockUtils.isOutOfStock(qty) ||
+          StockUtils.isLowStock(qty, item.minStockLevel);
+    }).length;
     final stockValue = _inStockProducts.fold<double>(
       0.0,
       (sum, item) =>

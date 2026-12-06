@@ -763,7 +763,12 @@ void main() {
           ],
         );
         final vId = (await compatRepo.getVariantsForProduct(pid)).first.id!;
-        // Simulate legacy negative stock on variant
+        // Seed simulated legacy parent stock drift and negative variant stock
+        // via raw SQL (new product creation derives parent stock from variants)
+        await db.rawUpdate(
+          'UPDATE products SET current_quantity = 12 WHERE id = ?',
+          [pid],
+        );
         await db.rawUpdate(
           'UPDATE product_variants SET stock_quantity = -2 WHERE id = ?',
           [vId],

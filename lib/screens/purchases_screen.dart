@@ -13,6 +13,7 @@ import '../models/purchase_model.dart';
 import '../models/supplier_model.dart';
 import '../utils/constants.dart';
 import '../utils/costing_utils.dart';
+import '../utils/inventory_exceptions.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/dashboard/common/custom_date_range_dialog.dart';
 import '../widgets/responsive_scaffold.dart';
@@ -590,8 +591,8 @@ class _PurchasesScreenState extends State<PurchasesScreen>
           width: 400,
           child: Text(
             supplier.balance > 0
-                ? '"${supplier.name}" still has an outstanding balance of ${DashboardFormatters.currency(supplier.balance)}. Deleting removes the supplier profile while keeping historical purchase records intact.'
-                : 'Remove "${supplier.name}" from your suppliers list? Historical purchase records will remain intact.',
+                ? '"${supplier.name}" still has an outstanding balance of ${DashboardFormatters.currency(supplier.balance)}. Suppliers with outstanding balances or linked purchase history cannot be deleted.'
+                : 'Remove "${supplier.name}" from your suppliers list? Suppliers referenced by existing purchase records cannot be deleted.',
             style: const TextStyle(
               fontSize: 12.5,
               color: AppColors.textSecondary,
@@ -617,15 +618,35 @@ class _PurchasesScreenState extends State<PurchasesScreen>
     );
 
     if (confirmed == true && mounted) {
-      await _supplierRepo.deleteSupplier(supplier.id!);
-      await _loadData();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Supplier "${supplier.name}" removed.'),
-          backgroundColor: AppColors.secondary,
-        ),
-      );
+      try {
+        await _supplierRepo.deleteSupplierSafely(supplier.id!);
+        await _loadData();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Supplier "${supplier.name}" removed.'),
+            backgroundColor: AppColors.secondary,
+          ),
+        );
+      } on RecordInUseException catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.message),
+            backgroundColor: AppColors.danger,
+          ),
+        );
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Unable to delete supplier "${supplier.name}": it is referenced by existing records.',
+            ),
+            backgroundColor: AppColors.danger,
+          ),
+        );
+      }
     }
   }
 

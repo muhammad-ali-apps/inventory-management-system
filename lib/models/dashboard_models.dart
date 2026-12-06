@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../utils/constants.dart';
 import '../utils/costing_utils.dart';
+import '../utils/stock_utils.dart';
 import 'compatibility_models.dart';
 import 'customer_model.dart';
 import 'product_model.dart';
@@ -544,14 +545,21 @@ class DashboardAnalytics {
       purchasesTrend = _trendPercent(periodNetPurchases, prevGross - prevReturns);
     }
 
-    // 3. Current Inventory (strictly date-range independent, purchase-cost valuation)
+    // 3. Current Inventory (strictly date-range independent, variant-aware stock & cost)
+    int effStock(Product p) => StockUtils.effectiveStock(
+      p,
+      p.id != null
+          ? (variantsMap[p.id!] ?? const <SellableProductVariant>[])
+          : const <SellableProductVariant>[],
+    );
+
     final outOfStockProducts =
-        products.where((p) => p.currentQuantity <= 0).toList()
+        products.where((p) => StockUtils.isOutOfStock(effStock(p))).toList()
           ..sort((a, b) => a.name.compareTo(b.name));
     final lowStockOnlyProducts = products
-        .where((p) => p.currentQuantity > 0 && p.currentQuantity < p.minStockLevel)
+        .where((p) => StockUtils.isLowStock(effStock(p), p.minStockLevel))
         .toList()
-      ..sort((a, b) => a.currentQuantity.compareTo(b.currentQuantity));
+      ..sort((a, b) => effStock(a).compareTo(effStock(b)));
 
     final allAlertProducts = <Product>[
       ...outOfStockProducts,
@@ -562,11 +570,14 @@ class DashboardAnalytics {
     }
 
     final int inStockCount = products
-        .where((p) => p.currentQuantity >= p.minStockLevel && p.currentQuantity > 0)
+        .where((p) => StockUtils.isHealthyStock(effStock(p), p.minStockLevel))
         .length;
     final int totalStockUnits = products.fold<int>(
       0,
-      (sum, p) => sum + (p.currentQuantity > 0 ? p.currentQuantity : 0),
+      (sum, p) {
+        final q = effStock(p);
+        return sum + (q > 0 ? q : 0);
+      },
     );
     final double inventoryEstimatedMargin =
         inventoryRetailValue - inventoryCostValue;
@@ -776,16 +787,18 @@ class DashboardAnalytics {
         () => _MutableCategoryAgg(rawCat, groupType),
       );
       agg.productCount++;
-      final qty = p.currentQuantity > 0 ? p.currentQuantity : 0;
-      agg.totalUnits += qty;
       final pVariants = p.id != null
           ? (variantsMap[p.id!] ?? const <SellableProductVariant>[])
           : const <SellableProductVariant>[];
+      final rawEffQty = StockUtils.effectiveStock(p, pVariants);
+      final qty = rawEffQty > 0 ? rawEffQty : 0;
+      agg.totalUnits += qty;
       agg.costValue += CostingUtils.calculateProductInventoryCostValue(
         product: p,
         variants: pVariants,
       );
-      if (p.currentQuantity < p.minStockLevel || p.currentQuantity <= 0) {
+      if (StockUtils.isOutOfStock(rawEffQty) ||
+          StockUtils.isLowStock(rawEffQty, p.minStockLevel)) {
         agg.lowStockCount++;
       }
     }
@@ -828,11 +841,12 @@ class DashboardAnalytics {
 
       final agg = map.putIfAbsent(rawBrand, () => _MutableBrandAgg(rawBrand));
       agg.productCount++;
-      final qty = p.currentQuantity > 0 ? p.currentQuantity : 0;
-      agg.totalStockUnits += qty;
       final pVariants = p.id != null
           ? (variantsMap[p.id!] ?? const <SellableProductVariant>[])
           : const <SellableProductVariant>[];
+      final rawEffQty = StockUtils.effectiveStock(p, pVariants);
+      final qty = rawEffQty > 0 ? rawEffQty : 0;
+      agg.totalStockUnits += qty;
       agg.stockValue += CostingUtils.calculateProductInventoryCostValue(
         product: p,
         variants: pVariants,

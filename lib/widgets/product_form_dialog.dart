@@ -9,6 +9,8 @@ import '../models/compatibility_models.dart';
 import '../models/dashboard_models.dart';
 import '../models/product_model.dart';
 import '../utils/constants.dart';
+import '../utils/inventory_exceptions.dart';
+import '../utils/stock_utils.dart';
 import 'brand_management_dialog.dart';
 import 'category_management_dialog.dart';
 
@@ -266,6 +268,11 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
           _activeDeviceBrandId = existingModels.first.brandId;
         }
         _sellableVariants = List.from(existingVariants);
+        if (_sellableVariants.isNotEmpty) {
+          _quantityController.text = StockUtils.sumVariantStock(
+            _sellableVariants,
+          ).toString();
+        }
         _metaLoadFailed = false;
         _isLoadingMeta = false;
       });
@@ -1065,13 +1072,8 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
         } else {
           _sellableVariants.add(result);
         }
-        final totalVariantStock = _sellableVariants.fold<int>(
-          0,
-          (sum, v) => sum + v.stockQuantity,
-        );
-        if (totalVariantStock > 0) {
-          _quantityController.text = totalVariantStock.toString();
-        }
+        final totalVariantStock = StockUtils.sumVariantStock(_sellableVariants);
+        _quantityController.text = totalVariantStock.toString();
       });
     }
   }
@@ -1200,12 +1202,25 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
           ),
         );
       }
-    } catch (e) {
+    } on RecordInUseException catch (e) {
       if (!mounted) return;
       setState(() => _isSaving = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Error saving product: $e'),
+          content: Text(e.message),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      final cleanMsg = e
+          .toString()
+          .replaceFirst('Bad state: ', '')
+          .replaceFirst('Invalid argument(s): ', '');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error saving product: $cleanMsg'),
           backgroundColor: AppColors.danger,
         ),
       );
@@ -1601,8 +1616,10 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
       required List<TextInputFormatter> formatters,
       bool required = false,
       bool decimal = false,
+      bool readOnly = false,
       String? prefixText,
       String? hint,
+      String? helperText,
       ValueChanged<String>? onChanged,
       FormFieldValidator<String>? validator,
     }) {
@@ -1612,28 +1629,35 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
           _buildFieldLabel(label, required: required),
           TextFormField(
             controller: controller,
+            readOnly: readOnly,
             keyboardType: decimal
                 ? const TextInputType.numberWithOptions(decimal: true)
                 : TextInputType.number,
             inputFormatters: formatters,
             onChanged: onChanged,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13,
-              color: AppColors.textPrimary,
-              fontFeatures: [FontFeature.tabularFigures()],
+              color: readOnly ? AppColors.textSecondary : AppColors.textPrimary,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
-            decoration: _inputDecoration(prefixText: prefixText, hint: hint),
+            decoration: _inputDecoration(
+              prefixText: prefixText,
+              hint: hint,
+            ).copyWith(helperText: helperText),
             validator: validator,
           ),
         ],
       );
     }
 
+    final hasVariants = _sellableVariants.isNotEmpty;
     final openingStockField = buildNumberField(
       label: isEditing ? 'Current Stock' : 'Opening Stock',
       controller: _quantityController,
       formatters: _intFormatters,
+      readOnly: hasVariants,
       hint: '0',
+      helperText: hasVariants ? 'Auto-summed from variants' : null,
       validator: (v) {
         final parsed = int.tryParse(v?.trim() ?? '');
         if (parsed == null || parsed < 0) return 'Enter 0 or more';
@@ -2460,8 +2484,15 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                             color: AppColors.danger,
                           ),
                           visualDensity: VisualDensity.compact,
-                          onPressed: () =>
-                              setState(() => _sellableVariants.removeAt(idx)),
+                          onPressed: () => setState(() {
+                            _sellableVariants.removeAt(idx);
+                            if (_sellableVariants.isNotEmpty) {
+                              _quantityController.text =
+                                  StockUtils.sumVariantStock(
+                                    _sellableVariants,
+                                  ).toString();
+                            }
+                          }),
                         ),
                       ],
                     ),

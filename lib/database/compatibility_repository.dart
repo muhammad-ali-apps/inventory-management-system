@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
+import '../models/cart_item_model.dart';
 import '../models/compatibility_models.dart';
+import '../models/purchase_model.dart';
+import '../utils/inventory_exceptions.dart';
 import 'database_helper.dart';
 import 'settings_repository.dart';
 
@@ -410,6 +413,70 @@ class CompatibilityRepository {
     return map;
   }
 
+  /// Checks all historical sales, returns, and purchase records referencing
+  /// [variantId] inside JSON snapshots to prevent safe deletion from orphaning
+  /// historical variant references.
+  Future<Map<String, int>> getVariantDeletionBlockers(
+    int variantId, {
+    DatabaseExecutor? executor,
+  }) async {
+    final DatabaseExecutor exec = executor ?? await _dbHelper.database;
+    final blockers = <String, int>{};
+
+    final saleRows = await exec.query('sales', columns: ['id', 'items_json']);
+    int salesCount = 0;
+    for (final row in saleRows) {
+      final items = CartItem.decodeList(row['items_json']?.toString());
+      if (items.any((it) => it.variantId == variantId)) {
+        salesCount++;
+      }
+    }
+    if (salesCount > 0) blockers['sale invoice(s)'] = salesCount;
+
+    final saleReturnRows = await exec.query(
+      'sale_returns',
+      columns: ['id', 'items_json'],
+    );
+    int saleReturnsCount = 0;
+    for (final row in saleReturnRows) {
+      final items = CartItem.decodeList(row['items_json']?.toString());
+      if (items.any((it) => it.variantId == variantId)) {
+        saleReturnsCount++;
+      }
+    }
+    if (saleReturnsCount > 0) blockers['sale return(s)'] = saleReturnsCount;
+
+    final purchaseRows = await exec.query(
+      'purchases',
+      columns: ['id', 'items_json'],
+    );
+    int purchasesCount = 0;
+    for (final row in purchaseRows) {
+      final items = PurchaseItem.decodeList(row['items_json']?.toString());
+      if (items.any((it) => it.variantId == variantId)) {
+        purchasesCount++;
+      }
+    }
+    if (purchasesCount > 0) blockers['purchase order(s)'] = purchasesCount;
+
+    final purchaseReturnRows = await exec.query(
+      'purchase_returns',
+      columns: ['id', 'items_json'],
+    );
+    int purchaseReturnsCount = 0;
+    for (final row in purchaseReturnRows) {
+      final items = PurchaseItem.decodeList(row['items_json']?.toString());
+      if (items.any((it) => it.variantId == variantId)) {
+        purchaseReturnsCount++;
+      }
+    }
+    if (purchaseReturnsCount > 0) {
+      blockers['purchase return(s)'] = purchaseReturnsCount;
+    }
+
+    return blockers;
+  }
+
   /// Saves [variants] for [productId] while preserving existing database IDs.
   ///
   /// Matching is performed strictly by persisted primary key (`id`), never by
@@ -417,24 +484,36 @@ class CompatibilityRepository {
   /// - Variants with an existing `id` belonging to [productId] are updated in
   ///   place so references in `sales.items_json` and held POS carts stay valid.
   /// - Variants with `id == null` are inserted as new records.
-  /// - Existing variants omitted from [variants] are deleted.
+  /// - Existing variants omitted from [variants] are deleted ONLY when they are
+  ///   not referenced by historical sales, purchases, or returns.
   Future<void> saveProductVariants(
     int productId,
     List<SellableProductVariant> variants, {
     double? defaultBuyingPrice,
     DatabaseExecutor? executor,
   }) async {
+    for (final v in variants) {
+      if (v.stockQuantity < 0) {
+        throw ArgumentError(
+          'Stock quantity for variant "${v.displaySummary}" cannot be negative.',
+        );
+      }
+    }
+
     Future<void> run(DatabaseExecutor exec) async {
       final existingRows = await exec.query(
         'product_variants',
-        columns: ['id'],
         where: 'product_id = ?',
         whereArgs: [productId],
       );
-      final existingIds = existingRows
-          .map((row) => (row['id'] as num?)?.toInt())
-          .whereType<int>()
-          .toSet();
+      final existingById = <int, SellableProductVariant>{};
+      for (final row in existingRows) {
+        final v = SellableProductVariant.fromMap(row);
+        if (v.id != null) {
+          existingById[v.id!] = v;
+        }
+      }
+      final existingIds = existingById.keys.toSet();
 
       final retainedIds = <int>{};
       for (final v in variants) {
@@ -453,9 +532,23 @@ class CompatibilityRepository {
         }
       }
 
-      // 1. Delete only variants intentionally removed by the user
+      // 1. Delete only variants intentionally removed by the user, blocking
+      //    removal when historical transactions still reference that variant.
       final removedIds = existingIds.difference(retainedIds);
       for (final removedId in removedIds) {
+        final blockers = await getVariantDeletionBlockers(
+          removedId,
+          executor: exec,
+        );
+        if (blockers.isNotEmpty) {
+          final label =
+              existingById[removedId]?.displaySummary ?? 'Variant #$removedId';
+          throw RecordInUseException(
+            entityType: 'Variant',
+            entityName: label,
+            referenceCounts: blockers,
+          );
+        }
         await exec.delete(
           'product_variants',
           where: 'id = ? AND product_id = ?',

@@ -74,7 +74,7 @@ class CustomerRepository {
     await db.rawUpdate('''
       UPDATE customers 
       SET outstanding_balance = MAX(0, outstanding_balance + ?),
-          total_spent = total_spent + ?
+          total_spent = MAX(0, total_spent + ?)
       WHERE id = ?
     ''', [balanceDelta, spentDelta, customerId]);
   }

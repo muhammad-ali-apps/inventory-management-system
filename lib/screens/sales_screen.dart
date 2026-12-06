@@ -169,14 +169,21 @@ class _SalesScreenState extends State<SalesScreen>
     return list.fold<double>(0.0, (sum, r) => sum + r.totalRefund);
   }
 
+  bool _hasAnyReturn(Sale sale) {
+    if (sale.isReturned == 1) return true;
+    if (sale.id == null) return false;
+    return (_returnsBySaleId[sale.id!] ?? const <SaleReturn>[]).isNotEmpty;
+  }
+
   bool _isPartialRefund(Sale sale) {
-    if (sale.isReturned != 1) return false;
+    if (!_hasAnyReturn(sale)) return false;
+    if (sale.isReturned == 0) return true;
     final refunded = _refundedForSale(sale);
     return refunded > 0 && refunded < (sale.totalAmount - 0.01);
   }
 
   String _paymentStatusForSale(Sale sale) {
-    if (sale.isReturned == 1) {
+    if (_hasAnyReturn(sale)) {
       return _isPartialRefund(sale) ? 'Partial Return' : 'Returned';
     }
     if (sale.dueAmount <= 0) return 'Paid';
@@ -306,7 +313,7 @@ class _SalesScreenState extends State<SalesScreen>
       // match either the sale date or its return date so the count stays aligned)
       final bool matchesDate = _matchesSelectedDateRange(sale.saleDate, now);
       bool matchesReturnDate = false;
-      if (_returnsOnly && sale.isReturned == 1 && sale.id != null) {
+      if (_returnsOnly && _hasAnyReturn(sale) && sale.id != null) {
         final saleReturns = _returnsBySaleId[sale.id!] ?? const <SaleReturn>[];
         matchesReturnDate = saleReturns.any(
           (r) => _matchesSelectedDateRange(r.returnDate, now),
@@ -317,7 +324,7 @@ class _SalesScreenState extends State<SalesScreen>
       }
 
       // 2. Returns filter
-      if (_returnsOnly && sale.isReturned != 1) {
+      if (_returnsOnly && !_hasAnyReturn(sale)) {
         return false;
       }
 
@@ -755,13 +762,33 @@ class _SalesScreenState extends State<SalesScreen>
   Future<void> _processSaleReturn(Sale sale) async {
     if (sale.id == null || sale.isReturned == 1) return;
 
-    final reasonController = TextEditingController();
-    final refundAmountController = TextEditingController(
-      text: sale.paidAmount == sale.paidAmount.roundToDouble()
-          ? sale.paidAmount.toStringAsFixed(0)
-          : sale.paidAmount.toStringAsFixed(2),
-    );
-    final items = sale.cartItems.isNotEmpty
+    SaleReturnSummary summary;
+    try {
+      summary = await _saleRepo.getSaleReturnSummary(sale.id!);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Unable to load return details: $e'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+      return;
+    }
+
+    if (!mounted) return;
+    if (summary.isFullyReturned) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('This invoice has already been fully returned.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      await _loadData(showFullLoader: false);
+      return;
+    }
+
+    final baseItems = sale.cartItems.isNotEmpty
         ? sale.cartItems
         : [
             CartItem(
@@ -774,224 +801,48 @@ class _SalesScreenState extends State<SalesScreen>
             ),
           ];
 
-    await showDialog<void>(
+    final returnableItems = <({CartItem item, int remainingQty})>[];
+    for (final item in baseItems) {
+      final rem = summary.remainingForItem(item.productId, item.variantId);
+      if (rem > 0) {
+        returnableItems.add((item: item, remainingQty: rem));
+      }
+    }
+
+    if (returnableItems.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No returnable quantities remain on this invoice.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+
+    final int? restockedCount = await showDialog<int>(
       context: context,
-      builder: (dialogCtx) {
-        String? errorText;
-        bool isSubmitting = false;
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            return AlertDialog(
-              backgroundColor: AppColors.surface,
-              surfaceTintColor: Colors.transparent,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                side: const BorderSide(color: AppColors.cardBorder),
-              ),
-              title: const Row(
-                children: [
-                  Icon(
-                    Icons.assignment_return_outlined,
-                    color: AppColors.danger,
-                    size: 20,
-                  ),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Process Sale Return',
-                      style: AppTheme.cardTitleStyle,
-                    ),
-                  ),
-                ],
-              ),
-              content: SizedBox(
-                width: _responsiveDialogWidth(460),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Invoice: ${InvoiceService.getInvoiceNumber(sale)} • Customer: ${sale.customerName ?? 'Walk-in Customer'}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(10),
-                        decoration: AppTheme.subtlePanelDecoration(),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Items to Restock',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12,
-                                color: AppColors.textPrimary,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            ...items.map(
-                              (it) => Padding(
-                                padding: const EdgeInsets.only(bottom: 3),
-                                child: Text(
-                                  '• ${it.displayName} (${it.quantity} ${it.unit}) — ${DashboardFormatters.currency(it.subtotal)}',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: AppColors.textPrimary,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (sale.customerId != null && sale.dueAmount > 0) ...[
-                        const SizedBox(height: 10),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 7,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.warningLight,
-                            borderRadius: BorderRadius.circular(
-                              AppTheme.radiusSm,
-                            ),
-                          ),
-                          child: Text(
-                            'Unpaid due of ${DashboardFormatters.currency(sale.dueAmount, showDecimals: true)} will be deducted from the customer balance.',
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: refundAmountController,
-                        style: const TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        inputFormatters: _decimalInputFormatters,
-                        decoration: InputDecoration(
-                          labelText: 'Refund Amount (${AppStrings.currency}) *',
-                          prefixText: '${AppStrings.currency} ',
-                          errorText: errorText,
-                          isDense: true,
-                        ),
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: reasonController,
-                        style: const TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 12.5,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Return Reason',
-                          hintText: 'e.g. Defective item, customer exchange',
-                          isDense: true,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: isSubmitting
-                      ? null
-                      : () => Navigator.pop(dialogCtx),
-                  child: const Text('Cancel'),
-                ),
-                ElevatedButton(
-                  onPressed: isSubmitting
-                      ? null
-                      : () async {
-                          final refund = double.tryParse(
-                            refundAmountController.text.trim(),
-                          );
-                          if (refund == null || refund < 0) {
-                            setDialogState(
-                              () => errorText =
-                                  'Enter a valid non-negative refund.',
-                            );
-                            return;
-                          }
-                          if (refund > sale.totalAmount) {
-                            setDialogState(
-                              () => errorText =
-                                  'Refund cannot exceed invoice total (${DashboardFormatters.currency(sale.totalAmount)}).',
-                            );
-                            return;
-                          }
-
-                          setDialogState(() {
-                            isSubmitting = true;
-                            errorText = null;
-                          });
-
-                          final ret = SaleReturn(
-                            saleId: sale.id!,
-                            invoiceNo: InvoiceService.getInvoiceNumber(sale),
-                            customerName:
-                                sale.customerName ?? 'Walk-in Customer',
-                            totalRefund: refund,
-                            reason: reasonController.text.trim().isNotEmpty
-                                ? reasonController.text.trim()
-                                : 'Customer Return',
-                            itemsJson: sale.itemsJson,
-                          );
-
-                          await _saleRepo.addSaleReturn(
-                            ret,
-                            items,
-                            customerBalanceDeduct: sale.dueAmount,
-                          );
-                          if (!dialogCtx.mounted) return;
-                          Navigator.pop(dialogCtx);
-                          await _loadData();
-                          if (!mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                'Return recorded. ${items.length} item(s) restocked.',
-                              ),
-                              backgroundColor: AppColors.success,
-                            ),
-                          );
-                        },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.danger,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                  ),
-                  child: Text(
-                    isSubmitting ? 'Processing...' : 'Confirm Return',
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (dialogCtx) => _SaleReturnDialog(
+        sale: sale,
+        summary: summary,
+        returnableItems: returnableItems,
+        dialogWidth: _responsiveDialogWidth(480),
+        decimalInputFormatters: _decimalInputFormatters,
+        saleRepo: _saleRepo,
+      ),
     );
 
-    reasonController.dispose();
-    refundAmountController.dispose();
+    if (restockedCount != null && restockedCount > 0 && mounted) {
+      await _loadData();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Return recorded. $restockedCount unit(s) restocked.',
+          ),
+          backgroundColor: AppColors.success,
+        ),
+      );
+    }
   }
 
   void _showSaleDetailModal(Sale sale) {
@@ -1204,7 +1055,7 @@ class _SalesScreenState extends State<SalesScreen>
                       valueColor: AppColors.danger,
                       isBold: true,
                     ),
-                  if (sale.isReturned == 1) ...[
+                  if (_hasAnyReturn(sale)) ...[
                     const SizedBox(height: 8),
                     Container(
                       width: double.infinity,
@@ -1343,7 +1194,7 @@ class _SalesScreenState extends State<SalesScreen>
   }
 
   _InvoiceStatusStyle _statusStyleForSale(Sale sale) {
-    if (sale.isReturned == 1) {
+    if (_hasAnyReturn(sale)) {
       return _isPartialRefund(sale)
           ? const _InvoiceStatusStyle(
               fg: AppColors.warning,
@@ -2902,6 +2753,412 @@ class _SalesFilterDropdownState extends State<_SalesFilterDropdown> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _SaleReturnDialog extends StatefulWidget {
+  final Sale sale;
+  final SaleReturnSummary summary;
+  final List<({CartItem item, int remainingQty})> returnableItems;
+  final double dialogWidth;
+  final List<TextInputFormatter> decimalInputFormatters;
+  final SaleRepository saleRepo;
+
+  const _SaleReturnDialog({
+    required this.sale,
+    required this.summary,
+    required this.returnableItems,
+    required this.dialogWidth,
+    required this.decimalInputFormatters,
+    required this.saleRepo,
+  });
+
+  @override
+  State<_SaleReturnDialog> createState() => _SaleReturnDialogState();
+}
+
+class _SaleReturnDialogState extends State<_SaleReturnDialog> {
+  late final TextEditingController _reasonController;
+  late final TextEditingController _refundAmountController;
+  late final List<int> _selectedQuantities;
+  bool _refundManuallyEdited = false;
+  bool _isSubmitting = false;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _reasonController = TextEditingController();
+    _selectedQuantities = widget.returnableItems
+        .map((entry) => entry.remainingQty)
+        .toList();
+    final initialRefund = _suggestedRefund();
+    _refundAmountController = TextEditingController(
+      text: _formatAmount(initialRefund),
+    );
+  }
+
+  @override
+  void dispose() {
+    _reasonController.dispose();
+    _refundAmountController.dispose();
+    super.dispose();
+  }
+
+  String _formatAmount(double value) {
+    if (value == value.roundToDouble()) return value.toStringAsFixed(0);
+    return value.toStringAsFixed(2);
+  }
+
+  bool get _isFullRemainingSelection {
+    for (int i = 0; i < widget.returnableItems.length; i++) {
+      if (_selectedQuantities[i] < widget.returnableItems[i].remainingQty) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  double _selectedItemsValue() {
+    double sum = 0.0;
+    for (int i = 0; i < widget.returnableItems.length; i++) {
+      sum += widget.returnableItems[i].item.unitPrice * _selectedQuantities[i];
+    }
+    return sum;
+  }
+
+  double _suggestedRefund() {
+    final maxAllowed = widget.summary.remainingRefundableAmount;
+    if (_isFullRemainingSelection && widget.summary.priorRefundedTotal <= 0) {
+      final paid = widget.sale.paidAmount;
+      return paid <= maxAllowed ? paid : maxAllowed;
+    }
+    final selectedVal = _selectedItemsValue();
+    return selectedVal <= maxAllowed ? selectedVal : maxAllowed;
+  }
+
+  double _estimatedBalanceDeduct() {
+    if (widget.sale.customerId == null || widget.sale.dueAmount <= 0) {
+      return 0.0;
+    }
+    if (_isFullRemainingSelection) {
+      return widget.sale.dueAmount;
+    }
+    final selectedVal = _selectedItemsValue();
+    return selectedVal <= widget.sale.dueAmount
+        ? selectedVal
+        : widget.sale.dueAmount;
+  }
+
+  void _updateQuantity(int index, int nextQty) {
+    final maxQty = widget.returnableItems[index].remainingQty;
+    final clamped = nextQty.clamp(0, maxQty);
+    setState(() {
+      _selectedQuantities[index] = clamped;
+      _errorText = null;
+      if (!_refundManuallyEdited) {
+        _refundAmountController.text = _formatAmount(_suggestedRefund());
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sale = widget.sale;
+    final balanceDeduct = _estimatedBalanceDeduct();
+
+    return AlertDialog(
+      backgroundColor: AppColors.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+        side: const BorderSide(color: AppColors.cardBorder),
+      ),
+      title: const Row(
+        children: [
+          Icon(
+            Icons.assignment_return_outlined,
+            color: AppColors.danger,
+            size: 20,
+          ),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text('Process Sale Return', style: AppTheme.cardTitleStyle),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: widget.dialogWidth,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Invoice: ${InvoiceService.getInvoiceNumber(sale)} • Customer: ${sale.customerName ?? 'Walk-in Customer'}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: AppTheme.subtlePanelDecoration(),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Select Quantities to Restock',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    for (int i = 0; i < widget.returnableItems.length; i++) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    widget.returnableItems[i].item.displayName,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Max returnable: ${widget.returnableItems[i].remainingQty} ${widget.returnableItems[i].item.unit} • ${DashboardFormatters.currency(widget.returnableItems[i].item.unitPrice)} each',
+                                    style: const TextStyle(
+                                      fontSize: 10.5,
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              onPressed:
+                                  _isSubmitting || _selectedQuantities[i] <= 0
+                                  ? null
+                                  : () => _updateQuantity(
+                                      i,
+                                      _selectedQuantities[i] - 1,
+                                    ),
+                              icon: const Icon(
+                                Icons.remove_circle_outline_rounded,
+                                size: 18,
+                              ),
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
+                            ),
+                            SizedBox(
+                              width: 28,
+                              child: Text(
+                                '${_selectedQuantities[i]}',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              onPressed:
+                                  _isSubmitting ||
+                                      _selectedQuantities[i] >=
+                                          widget.returnableItems[i].remainingQty
+                                  ? null
+                                  : () => _updateQuantity(
+                                      i,
+                                      _selectedQuantities[i] + 1,
+                                    ),
+                              icon: const Icon(
+                                Icons.add_circle_outline_rounded,
+                                size: 18,
+                              ),
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (balanceDeduct > 0) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningLight,
+                    borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                  ),
+                  child: Text(
+                    'Up to ${DashboardFormatters.currency(balanceDeduct, showDecimals: true)} of unpaid due will be deducted from the customer balance.',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              TextField(
+                controller: _refundAmountController,
+                enabled: !_isSubmitting,
+                onChanged: (_) {
+                  _refundManuallyEdited = true;
+                  if (_errorText != null) setState(() => _errorText = null);
+                },
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+                inputFormatters: widget.decimalInputFormatters,
+                decoration: InputDecoration(
+                  labelText: 'Refund Amount (${AppStrings.currency}) *',
+                  prefixText: '${AppStrings.currency} ',
+                  errorText: _errorText,
+                  isDense: true,
+                ),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _reasonController,
+                enabled: !_isSubmitting,
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 12.5,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Return Reason',
+                  hintText: 'e.g. Defective item, customer exchange',
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSubmitting ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: _isSubmitting
+              ? null
+              : () async {
+                  final itemsToReturn = <CartItem>[];
+                  int totalUnits = 0;
+                  for (int i = 0; i < widget.returnableItems.length; i++) {
+                    final qty = _selectedQuantities[i];
+                    if (qty > 0) {
+                      itemsToReturn.add(
+                        widget.returnableItems[i].item.copyWith(quantity: qty),
+                      );
+                      totalUnits += qty;
+                    }
+                  }
+                  if (itemsToReturn.isEmpty) {
+                    setState(
+                      () => _errorText =
+                          'Select at least 1 unit to return.',
+                    );
+                    return;
+                  }
+
+                  final refund = double.tryParse(
+                    _refundAmountController.text.trim(),
+                  );
+                  if (refund == null || refund < 0) {
+                    setState(
+                      () => _errorText = 'Enter a valid non-negative refund.',
+                    );
+                    return;
+                  }
+                  if (refund > widget.summary.remainingRefundableAmount + 0.01) {
+                    setState(
+                      () => _errorText =
+                          'Refund cannot exceed remaining refundable amount (${DashboardFormatters.currency(widget.summary.remainingRefundableAmount)}).',
+                    );
+                    return;
+                  }
+
+                  setState(() {
+                    _isSubmitting = true;
+                    _errorText = null;
+                  });
+
+                  final ret = SaleReturn(
+                    saleId: sale.id!,
+                    invoiceNo: InvoiceService.getInvoiceNumber(sale),
+                    customerName: sale.customerName ?? 'Walk-in Customer',
+                    totalRefund: refund,
+                    reason: _reasonController.text.trim().isNotEmpty
+                        ? _reasonController.text.trim()
+                        : 'Customer Return',
+                    itemsJson: CartItem.encodeList(itemsToReturn),
+                  );
+
+                  try {
+                    await widget.saleRepo.addSaleReturn(
+                      ret,
+                      itemsToReturn,
+                      customerBalanceDeduct: balanceDeduct,
+                    );
+                  } catch (e) {
+                    if (!mounted) return;
+                    setState(() {
+                      _isSubmitting = false;
+                      _errorText = e
+                          .toString()
+                          .replaceFirst('Bad state: ', '')
+                          .replaceFirst('Invalid argument(s): ', '');
+                    });
+                    return;
+                  }
+
+                  if (!context.mounted) return;
+                  Navigator.pop(context, totalUnits);
+                },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.danger,
+            foregroundColor: Colors.white,
+            elevation: 0,
+          ),
+          child: Text(_isSubmitting ? 'Processing...' : 'Confirm Return'),
+        ),
+      ],
     );
   }
 }

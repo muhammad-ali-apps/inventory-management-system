@@ -8,6 +8,8 @@ import '../models/dashboard_models.dart';
 import '../models/product_model.dart';
 import '../utils/constants.dart';
 import '../utils/costing_utils.dart';
+import '../utils/inventory_exceptions.dart';
+import '../utils/stock_utils.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/category_management_dialog.dart';
 import '../widgets/dashboard/common/erp_empty_state.dart';
@@ -194,16 +196,15 @@ class _ProductsScreenState extends State<ProductsScreen>
             _selectedCompatModelId == null ||
             mappedModels.any((m) => m.id == _selectedCompatModelId);
 
-        // 6. Stock Status
+        // 6. Stock Status (variant-aware effective stock)
+        final effQty = _effectiveStock(p);
         bool matchesStatus = true;
         if (_selectedStatus == 'In Stock') {
-          matchesStatus =
-              p.currentQuantity >= p.minStockLevel && p.currentQuantity > 0;
+          matchesStatus = StockUtils.isHealthyStock(effQty, p.minStockLevel);
         } else if (_selectedStatus == 'Low Stock') {
-          matchesStatus =
-              p.currentQuantity < p.minStockLevel && p.currentQuantity > 0;
+          matchesStatus = StockUtils.isLowStock(effQty, p.minStockLevel);
         } else if (_selectedStatus == 'Out of Stock') {
-          matchesStatus = p.currentQuantity <= 0;
+          matchesStatus = StockUtils.isOutOfStock(effQty);
         }
 
         return matchesSearch &&
@@ -233,16 +234,33 @@ class _ProductsScreenState extends State<ProductsScreen>
     return '${p.deviceTypeLabel} (Unspecified)';
   }
 
+  int _effectiveStock(Product p) {
+    final variants = p.id != null
+        ? (_variantsMap[p.id!] ?? const <SellableProductVariant>[])
+        : const <SellableProductVariant>[];
+    return StockUtils.effectiveStock(p, variants);
+  }
+
+  String _stockStatusLabel(Product p) {
+    final qty = _effectiveStock(p);
+    if (StockUtils.isOutOfStock(qty)) return 'Out of Stock';
+    if (StockUtils.isLowStock(qty, p.minStockLevel)) return 'Low Stock';
+    if (StockUtils.isOverStock(qty, p.maxStockLevel)) return 'Over Stock';
+    return 'In Stock';
+  }
+
   Color _stockColor(Product p) {
-    if (p.currentQuantity <= 0) return AppColors.danger;
-    if (p.currentQuantity < p.minStockLevel) return AppColors.warning;
-    if (p.currentQuantity > p.maxStockLevel) return AppColors.info;
+    final qty = _effectiveStock(p);
+    if (StockUtils.isOutOfStock(qty)) return AppColors.danger;
+    if (StockUtils.isLowStock(qty, p.minStockLevel)) return AppColors.warning;
+    if (StockUtils.isOverStock(qty, p.maxStockLevel)) return AppColors.info;
     return AppColors.success;
   }
 
   Color _stockBg(Product p) {
-    if (p.currentQuantity <= 0) return AppColors.dangerLight;
-    if (p.currentQuantity < p.minStockLevel) return AppColors.warningLight;
+    final qty = _effectiveStock(p);
+    if (StockUtils.isOutOfStock(qty)) return AppColors.dangerLight;
+    if (StockUtils.isLowStock(qty, p.minStockLevel)) return AppColors.warningLight;
     if (p.currentQuantity > p.maxStockLevel) return AppColors.infoLight;
     return AppColors.successLight;
   }
@@ -287,15 +305,35 @@ class _ProductsScreenState extends State<ProductsScreen>
     );
 
     if (confirm == true && product.id != null) {
-      await _productRepo.deleteProduct(product.id!);
-      _loadProducts();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Accessory deleted from catalog'),
-          backgroundColor: AppColors.secondary,
-        ),
-      );
+      try {
+        await _productRepo.deleteProductSafely(product.id!);
+        _loadProducts();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Accessory deleted from catalog'),
+            backgroundColor: AppColors.secondary,
+          ),
+        );
+      } on RecordInUseException catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.message),
+            backgroundColor: AppColors.danger,
+          ),
+        );
+      } catch (_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Unable to delete "${product.name}" because it is referenced by existing records.',
+            ),
+            backgroundColor: AppColors.danger,
+          ),
+        );
+      }
     }
   }
 
@@ -371,7 +409,7 @@ class _ProductsScreenState extends State<ProductsScreen>
                 ),
                 _detailRow(
                   'Stock',
-                  '${product.currentQuantity} ${product.unit} (${product.stockStatus})',
+                  '${_effectiveStock(product)} ${product.unit} (${_stockStatusLabel(product)})',
                 ),
                 _detailRow(
                   'Min / Max Alert',
@@ -704,17 +742,13 @@ class _ProductsScreenState extends State<ProductsScreen>
   @override
   Widget build(BuildContext context) {
     final inStockCount = _products
-        .where(
-          (p) => p.currentQuantity >= p.minStockLevel && p.currentQuantity > 0,
-        )
+        .where((p) => StockUtils.isHealthyStock(_effectiveStock(p), p.minStockLevel))
         .length;
     final lowStockCount = _products
-        .where(
-          (p) => p.currentQuantity < p.minStockLevel && p.currentQuantity > 0,
-        )
+        .where((p) => StockUtils.isLowStock(_effectiveStock(p), p.minStockLevel))
         .length;
     final outOfStockCount = _products
-        .where((p) => p.currentQuantity <= 0)
+        .where((p) => StockUtils.isOutOfStock(_effectiveStock(p)))
         .length;
 
     return ResponsiveScaffold(
@@ -1548,7 +1582,7 @@ class _ProductsScreenState extends State<ProductsScreen>
             Expanded(
               flex: 9,
               child: Text(
-                '${p.currentQuantity} ${p.unit}',
+                '${_effectiveStock(p)} ${p.unit}',
                 textAlign: TextAlign.right,
                 style: TextStyle(
                   fontSize: 12.5,
@@ -1572,7 +1606,7 @@ class _ProductsScreenState extends State<ProductsScreen>
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: Text(
-                    p.stockStatus,
+                    _stockStatusLabel(p),
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w700,

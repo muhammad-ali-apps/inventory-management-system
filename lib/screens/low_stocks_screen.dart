@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import '../core/theme/app_theme.dart';
+import '../database/compatibility_repository.dart';
 import '../database/product_repository.dart';
+import '../models/compatibility_models.dart';
 import '../models/product_model.dart';
 import '../utils/constants.dart';
+import '../utils/stock_utils.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/dashboard/common/erp_empty_state.dart';
 import '../widgets/product_form_dialog.dart';
@@ -23,9 +26,11 @@ class _LowStocksScreenState extends State<LowStocksScreen>
   @override
   void onShellTabRefreshed() => _loadLowStockProducts(showFullLoader: false);
   final ProductRepository _productRepo = ProductRepository();
+  final CompatibilityRepository _compatRepo = CompatibilityRepository();
 
   List<Product> _outOfStockProducts = [];
   List<Product> _lowStockProducts = [];
+  Map<int, List<SellableProductVariant>> _variantsMap = {};
   String _selectedFilter = 'all'; // all, out_of_stock, low_stock
   bool _isLoading = true;
 
@@ -41,11 +46,25 @@ class _LowStocksScreenState extends State<LowStocksScreen>
     }
 
     try {
-      final allProducts = await _productRepo.getAllProducts();
+      final results = await Future.wait<dynamic>([
+        _productRepo.getAllProducts(),
+        _compatRepo.getVariantsMapForAllProducts(),
+      ]);
       if (!mounted) return;
+      final allProducts = results[0] as List<Product>;
+      final variantsMap = results[1] as Map<int, List<SellableProductVariant>>;
+
+      int effStock(Product product) => StockUtils.effectiveStock(
+        product,
+        product.id != null
+            ? (variantsMap[product.id!] ?? const <SellableProductVariant>[])
+            : const <SellableProductVariant>[],
+      );
 
       final outOfStock =
-          allProducts.where((product) => product.currentQuantity <= 0).toList()
+          allProducts
+              .where((product) => StockUtils.isOutOfStock(effStock(product)))
+              .toList()
             ..sort(
               (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
             );
@@ -54,12 +73,11 @@ class _LowStocksScreenState extends State<LowStocksScreen>
           allProducts
               .where(
                 (product) =>
-                    product.currentQuantity > 0 &&
-                    product.currentQuantity < product.minStockLevel,
+                    StockUtils.isLowStock(effStock(product), product.minStockLevel),
               )
               .toList()
             ..sort((a, b) {
-              final cmp = a.currentQuantity.compareTo(b.currentQuantity);
+              final cmp = effStock(a).compareTo(effStock(b));
               if (cmp != 0) return cmp;
               return a.name.toLowerCase().compareTo(b.name.toLowerCase());
             });
@@ -67,6 +85,7 @@ class _LowStocksScreenState extends State<LowStocksScreen>
       setState(() {
         _outOfStockProducts = outOfStock;
         _lowStockProducts = lowStock;
+        _variantsMap = variantsMap;
         _isLoading = false;
       });
     } catch (e) {
@@ -551,14 +570,22 @@ class _LowStocksScreenState extends State<LowStocksScreen>
     );
   }
 
+  int _effectiveStock(Product product) {
+    final variants = product.id != null
+        ? (_variantsMap[product.id!] ?? const <SellableProductVariant>[])
+        : const <SellableProductVariant>[];
+    return StockUtils.effectiveStock(product, variants);
+  }
+
   Widget _buildAlertRow(Product product) {
-    final isOutOfStock = product.currentQuantity <= 0;
+    final effQty = _effectiveStock(product);
+    final isOutOfStock = StockUtils.isOutOfStock(effQty);
     final statusColor = isOutOfStock ? AppColors.danger : AppColors.warning;
     final statusBg = isOutOfStock
         ? AppColors.dangerLight
         : AppColors.warningLight;
     final statusLabel = isOutOfStock ? 'Out of Stock' : 'Low Stock';
-    final needed = product.minStockLevel - product.currentQuantity;
+    final needed = product.minStockLevel - effQty;
 
     final skuPart = (product.sku != null && product.sku!.trim().isNotEmpty)
         ? product.sku!.trim()
@@ -686,7 +713,7 @@ class _LowStocksScreenState extends State<LowStocksScreen>
               Expanded(
                 flex: 12,
                 child: Text(
-                  '${product.currentQuantity} ${product.unit}',
+                  '$effQty ${product.unit}',
                   textAlign: TextAlign.right,
                   style: TextStyle(
                     fontSize: 13,

@@ -17,6 +17,7 @@ import '../services/invoice_service.dart';
 import '../services/shop_profile_service.dart';
 import '../utils/constants.dart';
 import '../utils/costing_utils.dart';
+import '../utils/inventory_exceptions.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/responsive_scaffold.dart';
 
@@ -129,6 +130,7 @@ class _PosScreenState extends State<PosScreen>
   bool _scannerFeedbackIsError = false;
   final ValueNotifier<int> _cartSheetTick = ValueNotifier<int>(0);
   bool _isCompactCartSheetOpen = false;
+  double _activeCartPanelWidth = 0.0;
 
   double _responsiveDialogWidth(double maxWidth) {
     final screenW = MediaQuery.sizeOf(context).width;
@@ -512,16 +514,26 @@ class _PosScreenState extends State<PosScreen>
       return;
     }
 
-    final product = _findProductById(lookup.product.id ?? -1) ?? lookup.product;
+    // Prefer fresh DB product/variant snapshots so hardware barcode scans
+    // never act on stale in-memory stock counts.
+    final product = lookup.product;
+    if (product.id != null) {
+      final pIdx = _allProducts.indexWhere((p) => p.id == product.id);
+      if (pIdx >= 0) {
+        _allProducts[pIdx] = product;
+      }
+    }
 
     // Exact variant barcode/SKU scanned -> add that specific variant directly
     if (lookup.variant != null) {
-      final variants = _variantsForProduct(product);
-      SellableProductVariant resolvedVariant = lookup.variant!;
-      for (final v in variants) {
-        if (v.id == lookup.variant!.id) {
-          resolvedVariant = v;
-          break;
+      final resolvedVariant = lookup.variant!;
+      if (product.id != null) {
+        final existingList = _variantsMap[product.id!];
+        if (existingList != null) {
+          final idx = existingList.indexWhere((v) => v.id == resolvedVariant.id);
+          if (idx >= 0) {
+            existingList[idx] = resolvedVariant;
+          }
         }
       }
 
@@ -1136,7 +1148,12 @@ class _PosScreenState extends State<PosScreen>
         return false;
       }
       setState(() {
-        _cart[existingIndex].quantity++;
+        _cart[existingIndex] = _cart[existingIndex].copyWith(
+          quantity: _cart[existingIndex].quantity + 1,
+          maxStock: availableStock,
+          unitPrice: unitPrice,
+          buyingPrice: _variantBuyingPrice(product, variant),
+        );
       });
       if (!silentToast) {
         _showToast(
@@ -1741,6 +1758,7 @@ class _PosScreenState extends State<PosScreen>
   }
 
   Future<void> _processCheckout() async {
+    if (_isProcessingSale) return;
     if (_cart.isEmpty) {
       _showToast('Cart is empty. Add products to checkout.', isError: true);
       return;
@@ -1759,7 +1777,10 @@ class _PosScreenState extends State<PosScreen>
           'INV-${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}';
       final sale = _buildSaleRecord(invoiceNumber: invoiceNumber);
 
-      final saleId = await _saleRepo.addSale(sale);
+      final saleId = await _saleRepo.addSale(
+        sale,
+        requireVariantForVariantProducts: true,
+      );
       sale.id = saleId;
 
       if (!mounted) return;
@@ -1770,8 +1791,18 @@ class _PosScreenState extends State<PosScreen>
         Navigator.of(context).pop();
       }
       _showCheckoutSuccessDialog(sale);
+    } on InsufficientStockException catch (e) {
+      // Refresh live catalog and cart maxStock so cashier sees exact remaining
+      // stock and can adjust quantities without losing the cart.
+      await _loadInitialData(showFullLoader: false, requestScannerFocus: false);
+      if (!mounted) return;
+      _showToast(e.message, isError: true);
     } catch (e) {
-      _showToast('Checkout failed: $e', isError: true);
+      final cleanMsg = e
+          .toString()
+          .replaceFirst('Bad state: ', '')
+          .replaceFirst('Invalid argument(s): ', '');
+      _showToast('Checkout failed: $cleanMsg', isError: true);
     } finally {
       if (mounted) {
         setState(() => _isProcessingSale = false);
@@ -2591,12 +2622,26 @@ class _PosScreenState extends State<PosScreen>
 
   void _showToast(String msg, {bool isError = false}) {
     if (!mounted) return;
+    final double screenWidth = MediaQuery.sizeOf(context).width;
+    final double cartClearance = _activeCartPanelWidth > 0
+        ? _activeCartPanelWidth
+        : (screenWidth >= 840
+              ? (screenWidth * 0.39).clamp(352.0, 456.0)
+              : 0.0);
+    final bool clearRightCartPanel =
+        cartClearance > 0 && (screenWidth - cartClearance - 32.0) >= 240.0;
+    final EdgeInsetsGeometry snackBarMargin = clearRightCartPanel
+        ? EdgeInsets.fromLTRB(16, 0, cartClearance + 16.0, 12)
+        : const EdgeInsets.fromLTRB(12, 0, 12, 12);
+
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
         backgroundColor: isError ? AppColors.danger : AppColors.secondary,
         duration: const Duration(milliseconds: 1800),
+        behavior: SnackBarBehavior.floating,
+        margin: snackBarMargin,
       ),
     );
   }
@@ -2730,6 +2775,7 @@ class _PosScreenState extends State<PosScreen>
                     if (twoPanel) {
                       final double cartWidth = (constraints.maxWidth * 0.39)
                           .clamp(352.0, 456.0);
+                      _activeCartPanelWidth = cartWidth;
                       return Row(
                         children: [
                           Expanded(child: _buildProductsPanel()),
@@ -2741,6 +2787,7 @@ class _PosScreenState extends State<PosScreen>
                         ],
                       );
                     }
+                    _activeCartPanelWidth = 0.0;
 
                     // Responsive single-panel layout for narrow desktop, tablet & mobile
                     final int totalUnits = _cart.fold<int>(
@@ -5213,6 +5260,42 @@ class _PosScreenState extends State<PosScreen>
               ),
             ),
           ],
+
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            height: 38,
+            child: ElevatedButton.icon(
+              onPressed: _canCheckout ? _processCheckout : null,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                disabledBackgroundColor: AppColors.surfaceSubtle,
+                disabledForegroundColor: AppColors.textMuted,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                ),
+              ),
+              icon: _isProcessingSale
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.check_circle_outline_rounded, size: 17),
+              label: Text(
+                _isProcessingSale ? 'Processing...' : 'Complete Sale (F9)',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );

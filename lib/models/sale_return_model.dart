@@ -1,3 +1,5 @@
+import 'cart_item_model.dart';
+
 class SaleReturn {
   int? id;
   int saleId;
@@ -18,6 +20,8 @@ class SaleReturn {
     this.reason,
     this.itemsJson,
   }) : returnDate = returnDate ?? DateTime.now();
+
+  List<CartItem> get returnedItems => CartItem.decodeList(itemsJson);
 
   Map<String, dynamic> toMap() {
     return {
