@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../utils/constants.dart';
+import '../utils/costing_utils.dart';
 import 'compatibility_models.dart';
 import 'customer_model.dart';
 import 'product_model.dart';
@@ -466,6 +467,7 @@ class DashboardAnalytics {
     required double inventoryRetailValue,
     required double totalReceivables,
     required double totalPayables,
+    Map<int, List<SellableProductVariant>> variantsMap = const {},
     DateTime? referenceNow,
   }) {
     final now = referenceNow ?? DateTime.now();
@@ -665,11 +667,18 @@ class DashboardAnalytics {
     // 6. Top-Selling Accessories & Brand Performance
     final topSellingProducts =
         _computeTopSellingProducts(periodValidSales, products);
-    final brandPerformance =
-        _computeBrandPerformance(products, topSellingProducts);
+    final brandPerformance = _computeBrandPerformance(
+      products,
+      topSellingProducts,
+      variantsMap: variantsMap,
+    );
 
     // 7. Category-wise Stock
-    final categoryStock = _computeCategoryStock(products, managedCategories);
+    final categoryStock = _computeCategoryStock(
+      products,
+      managedCategories,
+      variantsMap: variantsMap,
+    );
 
     // 8. Outstanding Balances
     final receivableCustomers = List<Customer>.from(udhaarCustomers)
@@ -729,8 +738,9 @@ class DashboardAnalytics {
 
   static List<CategoryStockStat> _computeCategoryStock(
     List<Product> products,
-    List<AccessoryCategory> managedCategories,
-  ) {
+    List<AccessoryCategory> managedCategories, {
+    Map<int, List<SellableProductVariant>> variantsMap = const {},
+  }) {
     final Map<String, String> groupByLowerName = {
       for (final c in managedCategories) c.name.trim().toLowerCase(): c.groupType,
     };
@@ -768,7 +778,13 @@ class DashboardAnalytics {
       agg.productCount++;
       final qty = p.currentQuantity > 0 ? p.currentQuantity : 0;
       agg.totalUnits += qty;
-      agg.costValue += qty * p.buyingPrice;
+      final pVariants = p.id != null
+          ? (variantsMap[p.id!] ?? const <SellableProductVariant>[])
+          : const <SellableProductVariant>[];
+      agg.costValue += CostingUtils.calculateProductInventoryCostValue(
+        product: p,
+        variants: pVariants,
+      );
       if (p.currentQuantity < p.minStockLevel || p.currentQuantity <= 0) {
         agg.lowStockCount++;
       }
@@ -797,8 +813,9 @@ class DashboardAnalytics {
 
   static List<BrandPerformanceStat> _computeBrandPerformance(
     List<Product> products,
-    List<TopSellingProductStat> topProducts,
-  ) {
+    List<TopSellingProductStat> topProducts, {
+    Map<int, List<SellableProductVariant>> variantsMap = const {},
+  }) {
     final Map<int, String> brandByProductId = {};
     final Map<String, String> brandByProductName = {};
     final Map<String, _MutableBrandAgg> map = {};
@@ -813,7 +830,13 @@ class DashboardAnalytics {
       agg.productCount++;
       final qty = p.currentQuantity > 0 ? p.currentQuantity : 0;
       agg.totalStockUnits += qty;
-      agg.stockValue += qty * p.buyingPrice;
+      final pVariants = p.id != null
+          ? (variantsMap[p.id!] ?? const <SellableProductVariant>[])
+          : const <SellableProductVariant>[];
+      agg.stockValue += CostingUtils.calculateProductInventoryCostValue(
+        product: p,
+        variants: pVariants,
+      );
     }
 
     for (final stat in topProducts) {

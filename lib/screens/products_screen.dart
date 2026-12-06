@@ -7,6 +7,7 @@ import '../models/compatibility_models.dart';
 import '../models/dashboard_models.dart';
 import '../models/product_model.dart';
 import '../utils/constants.dart';
+import '../utils/costing_utils.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/category_management_dialog.dart';
 import '../widgets/dashboard/common/erp_empty_state.dart';
@@ -306,7 +307,10 @@ class _ProductsScreenState extends State<ProductsScreen>
         ? (_variantsMap[product.id!] ?? const <SellableProductVariant>[])
         : const <SellableProductVariant>[];
     final specs = product.specifications.nonEmptyEntries;
-    final stockVal = product.currentQuantity * product.buyingPrice;
+    final stockVal = CostingUtils.calculateProductInventoryCostValue(
+      product: product,
+      variants: variants,
+    );
     final profitPerUnit = product.sellingPrice - product.buyingPrice;
     final marginPct = product.buyingPrice > 0
         ? (profitPerUnit / product.buyingPrice) * 100
@@ -435,7 +439,7 @@ class _ProductsScreenState extends State<ProductsScreen>
                     (v) => Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Text(
-                        '• ${v.displaySummary} — Stock: ${v.stockQuantity}${v.sku != null ? ' • SKU: ${v.sku}' : ''}',
+                        '• ${v.displaySummary} — Stock: ${v.stockQuantity} • Cost: ${DashboardFormatters.currency(v.effectiveBuyingPrice(product.buyingPrice), showDecimals: true)}${v.sku != null ? ' • SKU: ${v.sku}' : ''}',
                         style: const TextStyle(
                           fontSize: 12,
                           color: AppColors.textSecondary,

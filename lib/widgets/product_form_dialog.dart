@@ -1036,6 +1036,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                     stockQuantity: int.tryParse(qtyCtrl.text.trim()) ?? 0,
                     priceAdjustment:
                         double.tryParse(priceAdjCtrl.text.trim()) ?? 0.0,
+                    buyingPrice: existing?.buyingPrice,
                   ),
                 );
               },

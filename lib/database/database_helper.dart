@@ -11,7 +11,9 @@ class DatabaseHelper {
   /// - v6: Accessories categories, device compatibility & sellable variants
   /// - v7: Foreign keys enabled per connection, safe PRAGMA-checked migrations,
   ///       missing FK declarations for new installs, and performance indexes
-  static const int schemaVersion = 7;
+  /// - v8: Per-variant buying_price for Weighted Average Cost (WAC) and
+  ///       purchase_returns payable/pending-refund split columns
+  static const int schemaVersion = 8;
 
   static Database? _database;
   static Future<Database>? _initializingFuture;
@@ -210,6 +212,7 @@ class DatabaseHelper {
         barcode TEXT,
         stock_quantity INTEGER DEFAULT 0,
         price_adjustment REAL DEFAULT 0,
+        buying_price REAL NOT NULL DEFAULT 0,
         FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
       )
     ''');
@@ -328,6 +331,8 @@ class DatabaseHelper {
         supplier_id INTEGER,
         supplier_name TEXT,
         total_amount REAL NOT NULL,
+        payable_reduced REAL NOT NULL DEFAULT 0,
+        pending_refund_amount REAL NOT NULL DEFAULT 0,
         return_date TEXT NOT NULL,
         reason TEXT,
         items_json TEXT,
@@ -455,6 +460,48 @@ class DatabaseHelper {
       await _ensureLegacyV6Schema(db);
       await _createIndexes(db);
       await _seedDefaultReferenceData(db);
+    }
+
+    // Additive v7 -> v8 migration:
+    // - Adds `buying_price REAL NOT NULL DEFAULT 0` to `product_variants` and
+    //   backfills existing variants from their parent product's `buying_price`.
+    // - Adds `payable_reduced` and `pending_refund_amount` to `purchase_returns`
+    //   so paid return portions stay explicitly tracked as pending supplier credit.
+    if (oldVersion < 8) {
+      final variantCols = await _getTableColumns(db, 'product_variants');
+      final addedVariantBuyingPrice = !variantCols.contains('buying_price');
+      await _addColumnIfMissing(
+        db,
+        tableName: 'product_variants',
+        existingColumns: variantCols,
+        columnName: 'buying_price',
+        columnDefinition: 'REAL NOT NULL DEFAULT 0',
+      );
+      if (addedVariantBuyingPrice) {
+        await db.execute('''
+          UPDATE product_variants
+          SET buying_price = COALESCE(
+            (SELECT buying_price FROM products WHERE products.id = product_variants.product_id),
+            0
+          )
+        ''');
+      }
+
+      final returnCols = await _getTableColumns(db, 'purchase_returns');
+      await _addColumnIfMissing(
+        db,
+        tableName: 'purchase_returns',
+        existingColumns: returnCols,
+        columnName: 'payable_reduced',
+        columnDefinition: 'REAL NOT NULL DEFAULT 0',
+      );
+      await _addColumnIfMissing(
+        db,
+        tableName: 'purchase_returns',
+        existingColumns: returnCols,
+        columnName: 'pending_refund_amount',
+        columnDefinition: 'REAL NOT NULL DEFAULT 0',
+      );
     }
   }
 

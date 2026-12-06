@@ -16,6 +16,7 @@ import '../models/sale_model.dart';
 import '../services/invoice_service.dart';
 import '../services/shop_profile_service.dart';
 import '../utils/constants.dart';
+import '../utils/costing_utils.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/responsive_scaffold.dart';
 
@@ -264,7 +265,7 @@ class _PosScreenState extends State<PosScreen>
           sku: matchedVariant?.sku ?? latest.sku,
           barcode: matchedVariant?.barcode ?? latest.barcode,
           unitPrice: latestPrice,
-          buyingPrice: latest.buyingPrice,
+          buyingPrice: _variantBuyingPrice(latest, matchedVariant),
           unit: latest.unit,
           quantity: clampedQty,
           maxStock: latestStock,
@@ -321,6 +322,13 @@ class _PosScreenState extends State<PosScreen>
   ) {
     final price = product.sellingPrice + variant.priceAdjustment;
     return price > 0 ? price : 0.0;
+  }
+
+  double _variantBuyingPrice(Product product, SellableProductVariant? variant) {
+    return CostingUtils.effectiveBuyingPrice(
+      product: product,
+      variant: variant,
+    );
   }
 
   String _priceDisplayForProduct(Product product) {
@@ -1148,7 +1156,7 @@ class _PosScreenState extends State<PosScreen>
           sku: variant?.sku ?? product.sku,
           barcode: variant?.barcode ?? product.barcode,
           unitPrice: unitPrice,
-          buyingPrice: product.buyingPrice,
+          buyingPrice: _variantBuyingPrice(product, variant),
           unit: product.unit,
           quantity: 1,
           maxStock: availableStock,
@@ -1184,6 +1192,7 @@ class _PosScreenState extends State<PosScreen>
           quantity: combinedQty,
           maxStock: newVariant.stockQuantity,
           unitPrice: _variantSellingPrice(product, newVariant),
+          buyingPrice: _variantBuyingPrice(product, newVariant),
         );
         _cart.removeAt(cartIndex);
       } else {
@@ -1194,6 +1203,7 @@ class _PosScreenState extends State<PosScreen>
           sku: newVariant.sku ?? product.sku,
           barcode: newVariant.barcode ?? product.barcode,
           unitPrice: _variantSellingPrice(product, newVariant),
+          buyingPrice: _variantBuyingPrice(product, newVariant),
           quantity: clampedQty,
           maxStock: newVariant.stockQuantity,
         );
@@ -1393,9 +1403,30 @@ class _PosScreenState extends State<PosScreen>
 
     setState(() {
       _heldSales.removeAt(index);
+      final latestById = {
+        for (final p in _allProducts)
+          if (p.id != null) p.id!: p,
+      };
+      final refreshedItems = held.items.map((item) {
+        final latest = latestById[item.productId];
+        if (latest == null) return item;
+        SellableProductVariant? matchedVariant;
+        if (item.variantId != null) {
+          for (final v in (_variantsMap[item.productId] ?? const [])) {
+            if (v.id == item.variantId) {
+              matchedVariant = v;
+              break;
+            }
+          }
+        }
+        return item.copyWith(
+          buyingPrice: _variantBuyingPrice(latest, matchedVariant),
+          maxStock: matchedVariant?.stockQuantity ?? latest.currentQuantity,
+        );
+      }).toList();
       _cart
         ..clear()
-        ..addAll(held.items);
+        ..addAll(refreshedItems);
       _selectedCustomer = held.customer;
       _discountInput = held.discountInput;
       _discountMode = held.discountMode;
@@ -3862,152 +3893,162 @@ class _PosScreenState extends State<PosScreen>
               panelHeight.isFinite && panelHeight < 600;
 
           final toolbar = Container(
+            width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
             color: AppColors.surface,
-            child: Row(
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
               children: [
-                const Text(
-                  'Billing Cart',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 1.5,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Billing Cart',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
                       ),
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceSubtle,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        '${_cart.length} item${_cart.length == 1 ? '' : 's'} • $totalUnits unit${totalUnits == 1 ? '' : 's'}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textSecondary,
-                          fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          '${_cart.length} item${_cart.length == 1 ? '' : 's'} • $totalUnits unit${totalUnits == 1 ? '' : 's'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textSecondary,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
-                if (_cart.isNotEmpty) ...[
-                  const SizedBox(width: 6),
-                  Tooltip(
-                    message: 'Hold Sale (F8)',
-                    child: InkWell(
-                      onTap: _holdCurrentSale,
-                      borderRadius: BorderRadius.circular(4),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 4,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.pause_circle_outline_rounded,
-                              size: 15,
-                              color: AppColors.textSecondary,
+                if (_cart.isNotEmpty)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Tooltip(
+                        message: 'Hold Sale (F8)',
+                        child: InkWell(
+                          onTap: _holdCurrentSale,
+                          borderRadius: BorderRadius.circular(4),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 4,
                             ),
-                            if (!compactToolbar) ...[
-                              const SizedBox(width: 3),
-                              const Text(
-                                'Hold',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.pause_circle_outline_rounded,
+                                  size: 15,
                                   color: AppColors.textSecondary,
                                 ),
-                              ),
-                            ],
-                          ],
+                                if (!compactToolbar) ...[
+                                  const SizedBox(width: 3),
+                                  const Text(
+                                    'Hold',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                  Tooltip(
-                    message: 'Preview Receipt',
-                    child: InkWell(
-                      onTap: _openDraftReceiptPreview,
-                      borderRadius: BorderRadius.circular(4),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 4,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.receipt_long_outlined,
-                              size: 15,
-                              color: AppColors.primaryDark,
+                      const SizedBox(width: 2),
+                      Tooltip(
+                        message: 'Preview Receipt',
+                        child: InkWell(
+                          onTap: _openDraftReceiptPreview,
+                          borderRadius: BorderRadius.circular(4),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 4,
                             ),
-                            if (!compactToolbar) ...[
-                              const SizedBox(width: 3),
-                              const Text(
-                                'Preview',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.receipt_long_outlined,
+                                  size: 15,
                                   color: AppColors.primaryDark,
                                 ),
-                              ),
-                            ],
-                          ],
+                                if (!compactToolbar) ...[
+                                  const SizedBox(width: 3),
+                                  const Text(
+                                    'Preview',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.primaryDark,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                  Tooltip(
-                    message: 'Clear Cart',
-                    child: InkWell(
-                      onTap: () => _clearCart(),
-                      borderRadius: BorderRadius.circular(4),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 4,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.delete_outline_rounded,
-                              size: 15,
-                              color: AppColors.danger,
+                      const SizedBox(width: 2),
+                      Tooltip(
+                        message: 'Clear Cart',
+                        child: InkWell(
+                          onTap: () => _clearCart(),
+                          borderRadius: BorderRadius.circular(4),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 4,
                             ),
-                            if (!compactToolbar) ...[
-                              const SizedBox(width: 2),
-                              const Text(
-                                'Clear',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 15,
                                   color: AppColors.danger,
                                 ),
-                              ),
-                            ],
-                          ],
+                                if (!compactToolbar) ...[
+                                  const SizedBox(width: 2),
+                                  const Text(
+                                    'Clear',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.danger,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ),
-                ],
               ],
             ),
           );

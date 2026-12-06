@@ -52,6 +52,7 @@ class ProductRepository {
       await _compatRepo.saveProductVariants(
         productId,
         variants,
+        defaultBuyingPrice: product.buyingPrice,
         executor: txn,
       );
 
@@ -279,12 +280,25 @@ class ProductRepository {
         0;
   }
 
-  // Get total inventory cost value
+  // Get total inventory cost value (variant-aware, no double-counting)
   Future<double> getTotalStockValue() async {
     Database db = await dbHelper.database;
     List<Map<String, dynamic>> result = await db.rawQuery('''
-      SELECT SUM(current_quantity * buying_price) as total_value 
-      FROM products
+      SELECT COALESCE(SUM(val), 0) as total_value
+      FROM (
+        SELECT SUM(MAX(0, pv.stock_quantity) * pv.buying_price) as val
+        FROM product_variants pv
+        INNER JOIN products p ON p.id = pv.product_id
+        GROUP BY pv.product_id
+
+        UNION ALL
+
+        SELECT MAX(0, p.current_quantity) * p.buying_price as val
+        FROM products p
+        WHERE NOT EXISTS (
+          SELECT 1 FROM product_variants pv WHERE pv.product_id = p.id
+        )
+      )
     ''');
 
     return (result.first['total_value'] as num?)?.toDouble() ?? 0.0;

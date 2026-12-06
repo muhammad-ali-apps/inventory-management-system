@@ -1212,7 +1212,7 @@ class ReportPdfService {
               date: po.purchaseDate,
               party: _safe(po.supplierName),
               tag: 'Purchase (${_safe(po.invoiceNo)})',
-              itemName: _safe(item.productName),
+              itemName: _safe(item.displayName),
               quantity: item.quantity,
               amount: item.subtotal > 0
                   ? item.subtotal
@@ -1312,7 +1312,7 @@ class ReportPdfService {
               date: ret.returnDate,
               party: _safe(ret.supplierName),
               tag: 'Returned to Supplier',
-              itemName: _safe(item.productName),
+              itemName: _safe(item.displayName),
               quantity: item.quantity,
               amount: item.subtotal > 0
                   ? item.subtotal

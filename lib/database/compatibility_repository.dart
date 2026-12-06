@@ -421,6 +421,7 @@ class CompatibilityRepository {
   Future<void> saveProductVariants(
     int productId,
     List<SellableProductVariant> variants, {
+    double? defaultBuyingPrice,
     DatabaseExecutor? executor,
   }) async {
     Future<void> run(DatabaseExecutor exec) async {
@@ -467,6 +468,10 @@ class CompatibilityRepository {
         final data = v.toMap(overrideProductId: productId);
         data.remove('id');
         if (v.id != null) {
+          // Preserve existing variant WAC when caller did not supply buyingPrice.
+          if (v.buyingPrice == null) {
+            data.remove('buying_price');
+          }
           final updated = await exec.update(
             'product_variants',
             data,
@@ -479,6 +484,7 @@ class CompatibilityRepository {
             );
           }
         } else {
+          data['buying_price'] = v.buyingPrice ?? defaultBuyingPrice ?? 0.0;
           await exec.insert('product_variants', data);
         }
       }

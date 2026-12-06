@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import '../core/theme/app_theme.dart';
+import '../database/compatibility_repository.dart';
 import '../database/product_repository.dart';
+import '../models/compatibility_models.dart';
 import '../models/dashboard_models.dart';
 import '../models/product_model.dart';
 import '../utils/constants.dart';
+import '../utils/costing_utils.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/dashboard/common/erp_empty_state.dart';
 import '../widgets/product_form_dialog.dart';
@@ -24,10 +27,12 @@ class _InStocksScreenState extends State<InStocksScreen>
   @override
   void onShellTabRefreshed() => _loadInStockProducts(showFullLoader: false);
   final ProductRepository _productRepo = ProductRepository();
+  final CompatibilityRepository _compatRepo = CompatibilityRepository();
   final TextEditingController _searchController = TextEditingController();
 
   List<Product> _allProducts = [];
   List<Product> _inStockProducts = [];
+  Map<int, List<SellableProductVariant>> _variantsMap = {};
   bool _isLoading = true;
   String _searchQuery = '';
 
@@ -49,8 +54,13 @@ class _InStocksScreenState extends State<InStocksScreen>
     }
 
     try {
-      final allProducts = await _productRepo.getAllProducts();
+      final results = await Future.wait<dynamic>([
+        _productRepo.getAllProducts(),
+        _compatRepo.getVariantsMapForAllProducts(),
+      ]);
       if (!mounted) return;
+      final allProducts = results[0] as List<Product>;
+      final variantsMap = results[1] as Map<int, List<SellableProductVariant>>;
 
       final inStock =
           allProducts.where((product) => product.currentQuantity > 0).toList()
@@ -59,6 +69,7 @@ class _InStocksScreenState extends State<InStocksScreen>
       setState(() {
         _allProducts = allProducts;
         _inStockProducts = inStock;
+        _variantsMap = variantsMap;
         _isLoading = false;
       });
     } catch (e) {
@@ -585,7 +596,13 @@ class _InStocksScreenState extends State<InStocksScreen>
       statusBg = AppColors.successLight;
     }
 
-    final totalVal = product.currentQuantity * product.buyingPrice;
+    final productVariants = product.id != null
+        ? (_variantsMap[product.id!] ?? const <SellableProductVariant>[])
+        : const <SellableProductVariant>[];
+    final totalVal = CostingUtils.calculateProductInventoryCostValue(
+      product: product,
+      variants: productVariants,
+    );
     final skuPart = (product.sku != null && product.sku!.trim().isNotEmpty)
         ? product.sku!.trim()
         : null;
@@ -861,7 +878,14 @@ class _InStocksScreenState extends State<InStocksScreen>
         .length;
     final stockValue = _inStockProducts.fold<double>(
       0.0,
-      (sum, item) => sum + (item.currentQuantity * item.buyingPrice),
+      (sum, item) =>
+          sum +
+          CostingUtils.calculateProductInventoryCostValue(
+            product: item,
+            variants: item.id != null
+                ? (_variantsMap[item.id!] ?? const <SellableProductVariant>[])
+                : const <SellableProductVariant>[],
+          ),
     );
 
     return ResponsiveScaffold(

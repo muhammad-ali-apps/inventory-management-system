@@ -53,6 +53,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   List<Product> _lowStockProducts = [];
   List<AccessoryCategory> _managedCategories = [];
   Map<int, List<DeviceModel>> _compatibilityMap = {};
+  Map<int, List<SellableProductVariant>> _variantsMap = {};
   List<Sale> _sales = [];
   List<Purchase> _purchases = [];
   List<PurchaseReturn> _purchaseReturns = [];
@@ -102,6 +103,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         _customerRepo.getTotalUdhaarBalance(),
         _supplierRepo.getAllSuppliers(),
         _supplierRepo.getTotalSupplierBalance(),
+        _compatRepo.getVariantsMapForAllProducts(),
       ]);
 
       if (!mounted) return;
@@ -120,6 +122,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       _totalReceivables = results[11] as double;
       _suppliers = results[12] as List<Supplier>;
       _totalPayables = results[13] as double;
+      _variantsMap = results[14] as Map<int, List<SellableProductVariant>>;
 
       _recomputeViewData(stopLoading: true);
     } catch (e) {
@@ -149,6 +152,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       inventoryRetailValue: _inventoryRetailValue,
       totalReceivables: _totalReceivables,
       totalPayables: _totalPayables,
+      variantsMap: _variantsMap,
     );
 
     setState(() {

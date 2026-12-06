@@ -345,6 +345,7 @@ class SellableProductVariant {
   final String? barcode;
   final int stockQuantity;
   final double priceAdjustment;
+  final double? buyingPrice;
 
   const SellableProductVariant({
     this.id,
@@ -359,7 +360,43 @@ class SellableProductVariant {
     this.barcode,
     this.stockQuantity = 0,
     this.priceAdjustment = 0.0,
+    this.buyingPrice,
   });
+
+  double effectiveBuyingPrice(double parentBuyingPrice) =>
+      buyingPrice ?? parentBuyingPrice;
+
+  SellableProductVariant copyWith({
+    int? id,
+    int? productId,
+    String? variantLabel,
+    String? color,
+    String? connectorType,
+    String? cableLength,
+    String? wattage,
+    String? otherOption,
+    String? sku,
+    String? barcode,
+    int? stockQuantity,
+    double? priceAdjustment,
+    double? buyingPrice,
+  }) {
+    return SellableProductVariant(
+      id: id ?? this.id,
+      productId: productId ?? this.productId,
+      variantLabel: variantLabel ?? this.variantLabel,
+      color: color ?? this.color,
+      connectorType: connectorType ?? this.connectorType,
+      cableLength: cableLength ?? this.cableLength,
+      wattage: wattage ?? this.wattage,
+      otherOption: otherOption ?? this.otherOption,
+      sku: sku ?? this.sku,
+      barcode: barcode ?? this.barcode,
+      stockQuantity: stockQuantity ?? this.stockQuantity,
+      priceAdjustment: priceAdjustment ?? this.priceAdjustment,
+      buyingPrice: buyingPrice ?? this.buyingPrice,
+    );
+  }
 
   String get displaySummary {
     final parts = <String>[
@@ -388,6 +425,7 @@ class SellableProductVariant {
         'barcode': barcode,
         'stock_quantity': stockQuantity,
         'price_adjustment': priceAdjustment,
+        if (buyingPrice != null) 'buying_price': buyingPrice,
       };
 
   factory SellableProductVariant.fromMap(Map<String, dynamic> map) {
@@ -404,6 +442,7 @@ class SellableProductVariant {
       barcode: map['barcode']?.toString(),
       stockQuantity: (map['stock_quantity'] as num?)?.toInt() ?? 0,
       priceAdjustment: (map['price_adjustment'] as num?)?.toDouble() ?? 0.0,
+      buyingPrice: (map['buying_price'] as num?)?.toDouble(),
     );
   }
 }

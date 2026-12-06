@@ -2,14 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../core/theme/app_theme.dart';
+import '../database/compatibility_repository.dart';
 import '../database/product_repository.dart';
 import '../database/purchase_repository.dart';
 import '../database/supplier_repository.dart';
+import '../models/compatibility_models.dart';
 import '../models/dashboard_models.dart';
 import '../models/product_model.dart';
 import '../models/purchase_model.dart';
 import '../models/supplier_model.dart';
 import '../utils/constants.dart';
+import '../utils/costing_utils.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/dashboard/common/custom_date_range_dialog.dart';
 import '../widgets/responsive_scaffold.dart';
@@ -43,6 +46,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
   final PurchaseRepository _purchaseRepo = PurchaseRepository();
   final SupplierRepository _supplierRepo = SupplierRepository();
   final ProductRepository _productRepo = ProductRepository();
+  final CompatibilityRepository _compatRepo = CompatibilityRepository();
 
   final TextEditingController _purchaseSearchController =
       TextEditingController();
@@ -55,9 +59,11 @@ class _PurchasesScreenState extends State<PurchasesScreen>
   List<Purchase> _filteredPurchases = [];
   List<PurchaseReturn> _purchaseReturns = [];
   Map<int, double> _returnedAmountByPurchaseId = {};
+  Map<int, List<PurchaseReturn>> _returnsByPurchaseId = {};
   List<Supplier> _suppliers = [];
   List<Supplier> _filteredSuppliers = [];
   List<Product> _products = [];
+  Map<int, List<SellableProductVariant>> _variantsMap = {};
 
   // Purchases tab filters
   String _purchaseSearchQuery = '';
@@ -124,6 +130,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
         _productRepo.getAllProducts(),
         _supplierRepo.getTotalSupplierBalance(),
         _purchaseRepo.getTotalPurchasesAmount(),
+        _compatRepo.getVariantsMapForAllProducts(),
       ]);
 
       if (!mounted) return;
@@ -133,12 +140,15 @@ class _PurchasesScreenState extends State<PurchasesScreen>
       final products = results[3] as List<Product>;
       final totalBalance = results[4] as double;
       final totalPurchases = results[5] as double;
+      final variantsMap = results[6] as Map<int, List<SellableProductVariant>>;
 
       final returnedMap = <int, double>{};
+      final returnsByPo = <int, List<PurchaseReturn>>{};
       for (final r in returns) {
         if (r.purchaseId != null) {
           returnedMap[r.purchaseId!] =
               (returnedMap[r.purchaseId!] ?? 0.0) + r.totalAmount;
+          returnsByPo.putIfAbsent(r.purchaseId!, () => []).add(r);
         }
       }
 
@@ -156,8 +166,10 @@ class _PurchasesScreenState extends State<PurchasesScreen>
       _purchases = purchases;
       _purchaseReturns = returns;
       _returnedAmountByPurchaseId = returnedMap;
+      _returnsByPurchaseId = returnsByPo;
       _suppliers = suppliers;
       _products = products;
+      _variantsMap = variantsMap;
       _totalSupplierBalance = totalBalance;
       _totalPurchasesAmount = totalPurchases;
       _thisMonthPurchasesAmount = monthTotal;
@@ -173,14 +185,36 @@ class _PurchasesScreenState extends State<PurchasesScreen>
     }
   }
 
+  List<PurchaseReturn> _returnsForPurchase(Purchase po) {
+    if (po.id == null) return const [];
+    return _returnsByPurchaseId[po.id!] ?? const [];
+  }
+
   double _returnedAmountForPurchase(Purchase po) {
     if (po.id == null) return 0.0;
     return _returnedAmountByPurchaseId[po.id!] ?? 0.0;
   }
 
   bool _isFullyReturned(Purchase po) {
+    final poReturns = _returnsForPurchase(po);
+    if (poReturns.isEmpty) return false;
+
+    if (po.items.isNotEmpty) {
+      final origQty = po.items.fold<int>(0, (s, i) => s + i.quantity);
+      final returnedQty = poReturns.fold<int>(
+        0,
+        (s, r) => s + r.returnedItems.fold<int>(0, (rs, i) => rs + i.quantity),
+      );
+      if (returnedQty > 0 && returnedQty >= origQty) {
+        return true;
+      }
+    }
+
     final ret = _returnedAmountForPurchase(po);
-    return po.totalAmount > 0 && ret >= (po.totalAmount - 0.01);
+    if (po.totalAmount <= 0) {
+      return poReturns.isNotEmpty;
+    }
+    return ret >= (po.totalAmount - 0.01);
   }
 
   bool _isPartiallyReturned(Purchase po) {
@@ -300,6 +334,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
         final matchesItems = po.items.any(
           (it) =>
               it.productName.toLowerCase().contains(pq) ||
+              (it.variantLabel?.toLowerCase().contains(pq) ?? false) ||
               (it.sku?.toLowerCase().contains(pq) ?? false),
         );
         final matches =
@@ -834,563 +869,52 @@ class _PurchasesScreenState extends State<PurchasesScreen>
   // New Purchase Workflow (Preserves PurchaseRepository.addPurchase)
   // ---------------------------------------------------------------------------
 
-  void _openCreatePurchaseDialog() {
-    Supplier? selectedSupplier = _suppliers.isNotEmpty
-        ? _suppliers.first
-        : null;
-    Product? selectedProduct = _products.isNotEmpty ? _products.first : null;
-    DateTime purchaseDate = DateTime.now();
-
-    final invoiceCtrl = TextEditingController(
-      text:
-          'PO-${DateTime.now().millisecondsSinceEpoch.toString().substring(6)}',
-    );
-    final qtyCtrl = TextEditingController(text: '1');
-    final costPriceCtrl = TextEditingController(
-      text: selectedProduct != null
-          ? selectedProduct.buyingPrice.toStringAsFixed(0)
-          : '',
-    );
-    final discountCtrl = TextEditingController();
-    final paidAmountCtrl = TextEditingController();
-    final notesCtrl = TextEditingController();
-    String paymentMethod = 'Cash';
-    bool paidManuallyEdited = false;
-    String? formError;
-
-    showDialog<void>(
+  Future<void> _openCreatePurchaseDialog() async {
+    final savedQty = await showDialog<int?>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setModalState) {
-          final qty = int.tryParse(qtyCtrl.text.trim()) ?? 0;
-          final cost = double.tryParse(costPriceCtrl.text.trim()) ?? 0.0;
-          final rawSubtotal = qty * cost;
-          final discount = double.tryParse(discountCtrl.text.trim()) ?? 0.0;
-          final appliedDiscount = discount.clamp(0.0, rawSubtotal);
-          final total = (rawSubtotal - appliedDiscount) > 0
-              ? (rawSubtotal - appliedDiscount)
-              : 0.0;
-
-          final double paid = paymentMethod == 'Credit'
-              ? 0.0
-              : (paidManuallyEdited
-                    ? (double.tryParse(paidAmountCtrl.text.trim()) ?? 0.0)
-                    : total);
-          final remaining = (total - paid) > 0 ? (total - paid) : 0.0;
-
-          return AlertDialog(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-            ),
-            titlePadding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-            contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-            title: const Row(
-              children: [
-                Icon(
-                  Icons.shopping_bag_outlined,
-                  color: AppColors.primary,
-                  size: 20,
-                ),
-                SizedBox(width: 8),
-                Text('New Purchase', style: AppTheme.cardTitleStyle),
-              ],
-            ),
-            content: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 540),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Supplier + Purchase Date
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          flex: 6,
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: DropdownButtonFormField<Supplier?>(
-                                  key: ValueKey(
-                                    'sup-${selectedSupplier?.id}-${_suppliers.length}',
-                                  ),
-                                  initialValue:
-                                      _suppliers.contains(selectedSupplier)
-                                      ? selectedSupplier
-                                      : null,
-                                  isExpanded: true,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Supplier',
-                                    isDense: true,
-                                  ),
-                                  items: [
-                                    const DropdownMenuItem<Supplier?>(
-                                      value: null,
-                                      child: Text(
-                                        'General Supplier',
-                                        style: TextStyle(fontSize: 12.5),
-                                      ),
-                                    ),
-                                    ..._suppliers.map(
-                                      (s) => DropdownMenuItem<Supplier?>(
-                                        value: s,
-                                        child: Text(
-                                          s.company?.isNotEmpty == true
-                                              ? '${s.name} (${s.company})'
-                                              : s.name,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 12.5,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                  onChanged: (val) => setModalState(
-                                    () => selectedSupplier = val,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Tooltip(
-                                message: 'Add new supplier',
-                                child: SizedBox(
-                                  height: 40,
-                                  width: 38,
-                                  child: OutlinedButton(
-                                    onPressed: () async {
-                                      final created =
-                                          await _openAddSupplierDialog();
-                                      if (created != null) {
-                                        setModalState(() {
-                                          for (final s in _suppliers) {
-                                            if (s.id == created.id) {
-                                              selectedSupplier = s;
-                                              break;
-                                            }
-                                          }
-                                        });
-                                      }
-                                    },
-                                    style: OutlinedButton.styleFrom(
-                                      padding: EdgeInsets.zero,
-                                    ),
-                                    child: const Icon(
-                                      Icons.person_add_alt_1_outlined,
-                                      size: 17,
-                                      color: AppColors.primaryDark,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          flex: 4,
-                          child: InkWell(
-                            onTap: () async {
-                              final picked = await showDatePicker(
-                                context: ctx,
-                                initialDate: purchaseDate,
-                                firstDate: DateTime(2020),
-                                lastDate: DateTime(DateTime.now().year + 1),
-                              );
-                              if (picked != null) {
-                                setModalState(() => purchaseDate = picked);
-                              }
-                            },
-                            borderRadius: BorderRadius.circular(
-                              AppTheme.radiusMd,
-                            ),
-                            child: InputDecorator(
-                              decoration: const InputDecoration(
-                                labelText: 'Purchase Date',
-                                isDense: true,
-                                suffixIcon: Icon(
-                                  Icons.calendar_today_outlined,
-                                  size: 15,
-                                ),
-                              ),
-                              child: Text(
-                                _dateFmt.format(purchaseDate),
-                                style: const TextStyle(fontSize: 12.5),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-
-                    // Purchase ID + Product
-                    Row(
-                      children: [
-                        Expanded(
-                          flex: 4,
-                          child: TextField(
-                            controller: invoiceCtrl,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
-                            decoration: const InputDecoration(
-                              labelText: 'Purchase ID *',
-                              isDense: true,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          flex: 6,
-                          child: DropdownButtonFormField<Product?>(
-                            initialValue: selectedProduct,
-                            isExpanded: true,
-                            decoration: const InputDecoration(
-                              labelText: 'Product *',
-                              isDense: true,
-                            ),
-                            items: _products
-                                .map(
-                                  (p) => DropdownMenuItem<Product?>(
-                                    value: p,
-                                    child: Text(
-                                      '${p.name} (Stock: ${p.currentQuantity})',
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 12.5),
-                                    ),
-                                  ),
-                                )
-                                .toList(),
-                            onChanged: (val) {
-                              setModalState(() {
-                                selectedProduct = val;
-                                if (val != null) {
-                                  costPriceCtrl.text = val.buyingPrice
-                                      .toStringAsFixed(0);
-                                }
-                              });
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-
-                    // Quantity, Purchase Price & Optional Discount
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: qtyCtrl,
-                            inputFormatters: _intFormatters,
-                            keyboardType: TextInputType.number,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                            decoration: const InputDecoration(
-                              labelText: 'Quantity *',
-                              isDense: true,
-                            ),
-                            onChanged: (_) => setModalState(() {}),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: costPriceCtrl,
-                            inputFormatters: _decimalFormatters,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                            decoration: InputDecoration(
-                              labelText: 'Purchase Price *',
-                              prefixText: '${AppStrings.currency} ',
-                              isDense: true,
-                            ),
-                            onChanged: (_) => setModalState(() {}),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: discountCtrl,
-                            inputFormatters: _decimalFormatters,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            style: const TextStyle(fontSize: 13),
-                            decoration: InputDecoration(
-                              labelText: 'Discount (Optional)',
-                              prefixText: '${AppStrings.currency} ',
-                              isDense: true,
-                            ),
-                            onChanged: (_) => setModalState(() {}),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Payment Method & Paid Amount
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            initialValue: paymentMethod,
-                            decoration: const InputDecoration(
-                              labelText: 'Payment Method',
-                              isDense: true,
-                            ),
-                            items: const ['Cash', 'Bank', 'Credit']
-                                .map(
-                                  (m) => DropdownMenuItem(
-                                    value: m,
-                                    child: Text(
-                                      m,
-                                      style: const TextStyle(fontSize: 12.5),
-                                    ),
-                                  ),
-                                )
-                                .toList(),
-                            onChanged: (val) {
-                              if (val != null) {
-                                setModalState(() {
-                                  paymentMethod = val;
-                                  if (val == 'Credit') {
-                                    paidManuallyEdited = true;
-                                    paidAmountCtrl.text = '0';
-                                  } else {
-                                    paidManuallyEdited = false;
-                                    paidAmountCtrl.text = total.toStringAsFixed(
-                                      0,
-                                    );
-                                  }
-                                });
-                              }
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: paidAmountCtrl,
-                            enabled: paymentMethod != 'Credit',
-                            inputFormatters: _decimalFormatters,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                            decoration: InputDecoration(
-                              labelText: 'Paid Amount',
-                              prefixText: '${AppStrings.currency} ',
-                              hintText: paymentMethod == 'Credit'
-                                  ? '0'
-                                  : total.toStringAsFixed(0),
-                              isDense: true,
-                            ),
-                            onChanged: (_) => setModalState(() {
-                              paidManuallyEdited = true;
-                            }),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-
-                    // Notes (Optional)
-                    TextField(
-                      controller: notesCtrl,
-                      maxLines: 2,
-                      style: const TextStyle(fontSize: 12.5),
-                      decoration: const InputDecoration(
-                        labelText: 'Notes (Optional)',
-                        hintText:
-                            'Invoice reference, courier, or warranty notes',
-                        isDense: true,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Totals Summary Strip
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      decoration: AppTheme.subtlePanelDecoration(),
-                      child: Column(
-                        children: [
-                          _infoRow(
-                            'Total Amount',
-                            DashboardFormatters.currency(
-                              total,
-                              showDecimals: true,
-                            ),
-                            valueColor: AppColors.primaryDark,
-                            isBold: true,
-                          ),
-                          const SizedBox(height: 4),
-                          _infoRow(
-                            'Paid Amount',
-                            DashboardFormatters.currency(
-                              paid,
-                              showDecimals: true,
-                            ),
-                            valueColor: AppColors.success,
-                          ),
-                          const SizedBox(height: 4),
-                          _infoRow(
-                            'Remaining Balance',
-                            DashboardFormatters.currency(
-                              remaining,
-                              showDecimals: true,
-                            ),
-                            valueColor: remaining > 0
-                                ? AppColors.danger
-                                : AppColors.textSecondary,
-                            isBold: remaining > 0,
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    if (formError != null) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        formError!,
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          color: AppColors.danger,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton.icon(
-                onPressed: () async {
-                  if (selectedProduct == null) {
-                    setModalState(
-                      () => formError = 'Please select a product to purchase.',
-                    );
-                    return;
-                  }
-                  if (qty <= 0) {
-                    setModalState(
-                      () => formError = 'Quantity must be at least 1.',
-                    );
-                    return;
-                  }
-                  if (cost < 0) {
-                    setModalState(
-                      () => formError = 'Purchase price cannot be negative.',
-                    );
-                    return;
-                  }
-                  if (discount > rawSubtotal) {
-                    setModalState(
-                      () => formError = 'Discount cannot exceed item subtotal.',
-                    );
-                    return;
-                  }
-                  if (paid > total) {
-                    setModalState(
-                      () => formError =
-                          'Paid amount cannot exceed total purchase amount.',
-                    );
-                    return;
-                  }
-
-                  final due = (total - paid) > 0 ? (total - paid) : 0.0;
-                  final status = due <= 0
-                      ? 'Paid'
-                      : (paid > 0 ? 'Partial' : 'Due');
-
-                  final effectiveUnitCost = qty > 0 ? (total / qty) : cost;
-                  final item = PurchaseItem(
-                    productId: selectedProduct!.id!,
-                    productName: selectedProduct!.name,
-                    sku: selectedProduct!.sku,
-                    quantity: qty,
-                    costPrice: effectiveUnitCost,
-                    subtotal: total,
-                  );
-
-                  final noteParts = <String>[];
-                  if (appliedDiscount > 0) {
-                    noteParts.add(
-                      'Discount: ${DashboardFormatters.currency(appliedDiscount)}',
-                    );
-                  }
-                  if (notesCtrl.text.trim().isNotEmpty) {
-                    noteParts.add(notesCtrl.text.trim());
-                  }
-
-                  final purchase = Purchase(
-                    supplierId: selectedSupplier?.id,
-                    supplierName: selectedSupplier?.name ?? 'General Supplier',
-                    invoiceNo: invoiceCtrl.text.trim().isNotEmpty
-                        ? invoiceCtrl.text.trim()
-                        : 'PO-${DateTime.now().millisecondsSinceEpoch}',
-                    totalAmount: total,
-                    paidAmount: paid,
-                    dueAmount: due,
-                    paymentStatus: status,
-                    paymentMethod: paymentMethod,
-                    purchaseDate: purchaseDate,
-                    notes: noteParts.isNotEmpty ? noteParts.join(' • ') : null,
-                    items: [item],
-                  );
-
-                  await _purchaseRepo.addPurchase(purchase);
-                  if (!ctx.mounted) return;
-                  Navigator.pop(ctx);
-                  await _loadData();
-                  if (!mounted) return;
-                  ScaffoldMessenger.of(this.context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        'Purchase saved. Stock increased by $qty unit${qty == 1 ? '' : 's'}.',
-                      ),
-                      backgroundColor: AppColors.success,
-                    ),
-                  );
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  foregroundColor: Colors.white,
-                ),
-                icon: const Icon(Icons.check_rounded, size: 16),
-                label: const Text('Save Purchase'),
-              ),
-            ],
-          );
+      builder: (ctx) => _CreatePurchaseDialog(
+        suppliers: _suppliers,
+        products: _products,
+        variantsMap: _variantsMap,
+        purchaseRepo: _purchaseRepo,
+        dateFmt: _dateFmt,
+        intFormatters: _intFormatters,
+        decimalFormatters: _decimalFormatters,
+        onAddSupplier: () async {
+          final created = await _openAddSupplierDialog();
+          return (created: created, suppliers: List<Supplier>.from(_suppliers));
         },
+        infoRowBuilder: _infoRow,
       ),
     );
+
+    if (savedQty != null && mounted) {
+      await _loadData();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Purchase saved. Stock increased by $savedQty unit${savedQty == 1 ? '' : 's'}.',
+          ),
+          backgroundColor: AppColors.success,
+        ),
+      );
+    }
   }
 
   void _showPurchaseDetailDialog(Purchase po) {
     final returned = _returnedAmountForPurchase(po);
+    final poReturns = _returnsForPurchase(po);
+    final totalPayableReduced = poReturns.fold<double>(
+      0.0,
+      (sum, r) => sum + r.payableReduced,
+    );
+    final totalPendingRefund = poReturns.fold<double>(
+      0.0,
+      (sum, r) => sum + r.pendingRefundAmount,
+    );
+
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1431,18 +955,40 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                 else
                   ...po.items.map(
                     (it) => Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      padding: const EdgeInsets.symmetric(vertical: 4),
                       child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Expanded(
-                            child: Text(
-                              '${it.productName} × ${it.quantity}',
-                              style: const TextStyle(fontSize: 12.5),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${it.displayName} × ${it.quantity}',
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  it.discountAmount > 0
+                                      ? 'Gross ${DashboardFormatters.currency(it.grossUnitCost, showDecimals: true)} • Disc ${DashboardFormatters.currency(it.discountAmount, showDecimals: true)} • Net ${DashboardFormatters.currency(it.costPrice, showDecimals: true)}/unit'
+                                      : 'Unit cost: ${DashboardFormatters.currency(it.costPrice, showDecimals: true)}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
+                          const SizedBox(width: 8),
                           Text(
-                            DashboardFormatters.currency(it.subtotal),
+                            DashboardFormatters.currency(
+                              it.subtotal,
+                              showDecimals: true,
+                            ),
                             style: const TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w600,
@@ -1481,12 +1027,45 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                       : AppColors.textSecondary,
                   isBold: po.dueAmount > 0,
                 ),
-                if (returned > 0)
+                if (returned > 0 || poReturns.isNotEmpty) ...[
+                  const Divider(height: 16, color: AppColors.cardBorder),
                   _infoRow(
                     'Returned Amount',
                     DashboardFormatters.currency(returned, showDecimals: true),
                     valueColor: AppColors.danger,
+                    isBold: true,
                   ),
+                  if (totalPayableReduced > 0)
+                    _infoRow(
+                      'Payable Reduced',
+                      DashboardFormatters.currency(
+                        totalPayableReduced,
+                        showDecimals: true,
+                      ),
+                      valueColor: AppColors.secondary,
+                    ),
+                  if (totalPendingRefund > 0) ...[
+                    _infoRow(
+                      'Pending Supplier Refund / Credit',
+                      DashboardFormatters.currency(
+                        totalPendingRefund,
+                        showDecimals: true,
+                      ),
+                      valueColor: AppColors.warning,
+                      isBold: true,
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.only(top: 2),
+                      child: Text(
+                        'Recorded as pending supplier refund/credit (not yet settled).',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ],
             ),
           ),
@@ -1517,92 +1096,44 @@ class _PurchasesScreenState extends State<PurchasesScreen>
     );
   }
 
-  void _openPurchaseReturnDialog(Purchase purchase) {
-    final reasonCtrl = TextEditingController(text: 'Damaged stock');
+  Future<void> _openPurchaseReturnDialog(Purchase purchase) async {
+    final priorReturns = _returnsForPurchase(purchase);
+    final priorPayableReduced = priorReturns.fold<double>(
+      0.0,
+      (sum, r) => sum + r.payableReduced,
+    );
+    final remainingDue = (purchase.dueAmount - priorPayableReduced) > 0
+        ? (purchase.dueAmount - priorPayableReduced)
+        : 0.0;
+    final payablePreview = purchase.totalAmount <= remainingDue
+        ? purchase.totalAmount
+        : remainingDue;
+    final pendingRefundPreview = (purchase.totalAmount - payablePreview) > 0.009
+        ? (purchase.totalAmount - payablePreview)
+        : 0.0;
 
-    showDialog<void>(
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-        ),
-        title: const Text(
-          'Return Purchase to Supplier',
-          style: AppTheme.cardTitleStyle,
-        ),
-        content: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Purchase ID: ${purchase.invoiceNo} • Supplier: ${purchase.supplierName}',
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Return Value: ${DashboardFormatters.currency(purchase.totalAmount, showDecimals: true)}',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13.5,
-                  color: AppColors.danger,
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: reasonCtrl,
-                style: const TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 13,
-                ),
-                decoration: const InputDecoration(
-                  labelText: 'Return Reason',
-                  hintText: 'e.g. Defective, damaged packaging',
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              final ret = PurchaseReturn(
-                purchaseId: purchase.id,
-                supplierId: purchase.supplierId,
-                supplierName: purchase.supplierName,
-                totalAmount: purchase.totalAmount,
-                reason: reasonCtrl.text.trim(),
-              );
-
-              await _purchaseRepo.addPurchaseReturn(ret, purchase.items);
-              if (!ctx.mounted) return;
-              Navigator.pop(ctx);
-              await _loadData();
-              if (!mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Purchase return recorded and stock adjusted.'),
-                  backgroundColor: AppColors.secondary,
-                ),
-              );
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.danger,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Confirm Return'),
-          ),
-        ],
+      barrierDismissible: false,
+      builder: (ctx) => _PurchaseReturnDialog(
+        purchase: purchase,
+        payablePreview: payablePreview,
+        pendingRefundPreview: pendingRefundPreview,
+        purchaseRepo: _purchaseRepo,
+        infoRowBuilder: _infoRow,
       ),
     );
+
+    if (confirmed == true && mounted) {
+      await _loadData();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Purchase return recorded and stock adjusted.'),
+          backgroundColor: AppColors.secondary,
+        ),
+      );
+    }
   }
 
   Widget _infoRow(
@@ -2575,7 +2106,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
                                     ),
                                   ),
                                   SizedBox(
-                                    width: 78,
+                                    width: 84,
                                     child: Text(
                                       'ACTIONS',
                                       textAlign: TextAlign.right,
@@ -2616,8 +2147,8 @@ class _PurchasesScreenState extends State<PurchasesScreen>
     final itemSummary = po.items.isEmpty
         ? '—'
         : (po.items.length == 1
-              ? po.items.first.productName
-              : '${po.items.first.productName} +${po.items.length - 1} more');
+              ? po.items.first.displayName
+              : '${po.items.first.displayName} +${po.items.length - 1} more');
     final fullyReturned = _isFullyReturned(po);
 
     return InkWell(
@@ -2784,7 +2315,7 @@ class _PurchasesScreenState extends State<PurchasesScreen>
             ),
             // Actions (existing supported actions: View & Return)
             SizedBox(
-              width: 78,
+              width: 84,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
@@ -3261,6 +2792,968 @@ class _PurchasesScreenState extends State<PurchasesScreen>
           ],
         ),
       ),
+    );
+  }
+}
+
+typedef _InfoRowBuilder =
+    Widget Function(
+      String label,
+      String value, {
+      Color? valueColor,
+      bool isBold,
+    });
+
+class _CreatePurchaseDialog extends StatefulWidget {
+  final List<Supplier> suppliers;
+  final List<Product> products;
+  final Map<int, List<SellableProductVariant>> variantsMap;
+  final PurchaseRepository purchaseRepo;
+  final DateFormat dateFmt;
+  final List<TextInputFormatter> intFormatters;
+  final List<TextInputFormatter> decimalFormatters;
+  final Future<({Supplier? created, List<Supplier> suppliers})> Function()
+  onAddSupplier;
+  final _InfoRowBuilder infoRowBuilder;
+
+  const _CreatePurchaseDialog({
+    required this.suppliers,
+    required this.products,
+    required this.variantsMap,
+    required this.purchaseRepo,
+    required this.dateFmt,
+    required this.intFormatters,
+    required this.decimalFormatters,
+    required this.onAddSupplier,
+    required this.infoRowBuilder,
+  });
+
+  @override
+  State<_CreatePurchaseDialog> createState() => _CreatePurchaseDialogState();
+}
+
+class _CreatePurchaseDialogState extends State<_CreatePurchaseDialog> {
+  late List<Supplier> _suppliers;
+  Supplier? _selectedSupplier;
+  Product? _selectedProduct;
+  SellableProductVariant? _selectedVariant;
+  DateTime _purchaseDate = DateTime.now();
+
+  late final TextEditingController _invoiceCtrl;
+  late final TextEditingController _qtyCtrl;
+  late final TextEditingController _costPriceCtrl;
+  late final TextEditingController _discountCtrl;
+  late final TextEditingController _paidAmountCtrl;
+  late final TextEditingController _notesCtrl;
+
+  String _paymentMethod = 'Cash';
+  bool _paidManuallyEdited = false;
+  bool _isSaving = false;
+  String? _formError;
+
+  List<SellableProductVariant> _variantsFor(Product? product) {
+    if (product?.id == null) return const [];
+    return widget.variantsMap[product!.id!] ?? const [];
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _suppliers = List<Supplier>.from(widget.suppliers);
+    _selectedSupplier = _suppliers.isNotEmpty ? _suppliers.first : null;
+    _selectedProduct = widget.products.isNotEmpty ? widget.products.first : null;
+
+    final initialVariants = _variantsFor(_selectedProduct);
+    _selectedVariant = initialVariants.length == 1
+        ? initialVariants.first
+        : null;
+
+    _invoiceCtrl = TextEditingController(
+      text:
+          'PO-${DateTime.now().millisecondsSinceEpoch.toString().substring(6)}',
+    );
+    _qtyCtrl = TextEditingController(text: '1');
+    final initialUnitCost = _selectedProduct != null
+        ? CostingUtils.effectiveBuyingPrice(
+            product: _selectedProduct!,
+            variant: _selectedVariant,
+          )
+        : null;
+    _costPriceCtrl = TextEditingController(
+      text: initialUnitCost != null
+          ? CostingUtils.formatDecimalInput(initialUnitCost)
+          : '',
+    );
+    _discountCtrl = TextEditingController();
+    _paidAmountCtrl = TextEditingController();
+    _notesCtrl = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _invoiceCtrl.dispose();
+    _qtyCtrl.dispose();
+    _costPriceCtrl.dispose();
+    _discountCtrl.dispose();
+    _paidAmountCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final productVariants = _variantsFor(_selectedProduct);
+    final bool hasVariants = productVariants.isNotEmpty;
+    final qty = int.tryParse(_qtyCtrl.text.trim()) ?? 0;
+    final parsedCost = double.tryParse(_costPriceCtrl.text.trim());
+    final cost = parsedCost ?? 0.0;
+    final rawSubtotal = qty * cost;
+    final parsedDiscount = _discountCtrl.text.trim().isEmpty
+        ? 0.0
+        : double.tryParse(_discountCtrl.text.trim());
+    final discount = parsedDiscount ?? 0.0;
+    final appliedDiscount = discount.clamp(0.0, rawSubtotal);
+    final total = (rawSubtotal - appliedDiscount) > 0
+        ? (rawSubtotal - appliedDiscount)
+        : 0.0;
+    final double effectiveNetUnitCost = qty > 0 ? (total / qty) : cost;
+
+    final double paid = _paymentMethod == 'Credit'
+        ? 0.0
+        : (_paidManuallyEdited
+              ? (double.tryParse(_paidAmountCtrl.text.trim()) ?? 0.0)
+              : total);
+    final remaining = (total - paid) > 0 ? (total - paid) : 0.0;
+
+    return AlertDialog(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+      ),
+      titlePadding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+      contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+      title: const Row(
+        children: [
+          Icon(
+            Icons.shopping_bag_outlined,
+            color: AppColors.primary,
+            size: 20,
+          ),
+          SizedBox(width: 8),
+          Text('New Purchase', style: AppTheme.cardTitleStyle),
+        ],
+      ),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 540),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Supplier + Purchase Date
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    flex: 6,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<Supplier?>(
+                            key: ValueKey(
+                              'sup-${_selectedSupplier?.id}-${_suppliers.length}',
+                            ),
+                            initialValue: _suppliers.contains(_selectedSupplier)
+                                ? _selectedSupplier
+                                : null,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              labelText: 'Supplier',
+                              isDense: true,
+                            ),
+                            items: [
+                              const DropdownMenuItem<Supplier?>(
+                                value: null,
+                                child: Text(
+                                  'General Supplier',
+                                  style: TextStyle(fontSize: 12.5),
+                                ),
+                              ),
+                              ..._suppliers.map(
+                                (s) => DropdownMenuItem<Supplier?>(
+                                  value: s,
+                                  child: Text(
+                                    s.company?.isNotEmpty == true
+                                        ? '${s.name} (${s.company})'
+                                        : s.name,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 12.5),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            onChanged: _isSaving
+                                ? null
+                                : (val) =>
+                                      setState(() => _selectedSupplier = val),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Tooltip(
+                          message: 'Add new supplier',
+                          child: SizedBox(
+                            height: 40,
+                            width: 38,
+                            child: OutlinedButton(
+                              onPressed: _isSaving
+                                  ? null
+                                  : () async {
+                                      final res = await widget.onAddSupplier();
+                                      if (!mounted) return;
+                                      setState(() {
+                                        _suppliers = res.suppliers;
+                                        if (res.created != null) {
+                                          for (final s in _suppliers) {
+                                            if (s.id == res.created!.id) {
+                                              _selectedSupplier = s;
+                                              break;
+                                            }
+                                          }
+                                        }
+                                      });
+                                    },
+                              style: OutlinedButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                              ),
+                              child: const Icon(
+                                Icons.person_add_alt_1_outlined,
+                                size: 17,
+                                color: AppColors.primaryDark,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 4,
+                    child: InkWell(
+                      onTap: _isSaving
+                          ? null
+                          : () async {
+                              final picked = await showDatePicker(
+                                context: context,
+                                initialDate: _purchaseDate,
+                                firstDate: DateTime(2020),
+                                lastDate: DateTime(DateTime.now().year + 1),
+                              );
+                              if (picked != null && mounted) {
+                                setState(() => _purchaseDate = picked);
+                              }
+                            },
+                      borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                      child: InputDecorator(
+                        decoration: const InputDecoration(
+                          labelText: 'Purchase Date',
+                          isDense: true,
+                          suffixIcon: Icon(
+                            Icons.calendar_today_outlined,
+                            size: 15,
+                          ),
+                        ),
+                        child: Text(
+                          widget.dateFmt.format(_purchaseDate),
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+
+              // Purchase ID + Product
+              Row(
+                children: [
+                  Expanded(
+                    flex: 4,
+                    child: TextField(
+                      controller: _invoiceCtrl,
+                      enabled: !_isSaving,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: 'Purchase ID *',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 6,
+                    child: DropdownButtonFormField<Product?>(
+                      initialValue: _selectedProduct,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Product *',
+                        isDense: true,
+                      ),
+                      items: widget.products
+                          .map(
+                            (p) => DropdownMenuItem<Product?>(
+                              value: p,
+                              child: Text(
+                                '${p.name} (Stock: ${p.currentQuantity})',
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12.5),
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: _isSaving
+                          ? null
+                          : (val) {
+                              setState(() {
+                                _selectedProduct = val;
+                                _formError = null;
+                                final nextVariants = _variantsFor(val);
+                                _selectedVariant = nextVariants.length == 1
+                                    ? nextVariants.first
+                                    : null;
+                                if (val != null) {
+                                  final nextCost =
+                                      CostingUtils.effectiveBuyingPrice(
+                                        product: val,
+                                        variant: _selectedVariant,
+                                      );
+                                  _costPriceCtrl.text =
+                                      CostingUtils.formatDecimalInput(nextCost);
+                                } else {
+                                  _costPriceCtrl.clear();
+                                }
+                              });
+                            },
+                    ),
+                  ),
+                ],
+              ),
+
+              if (hasVariants) ...[
+                const SizedBox(height: 10),
+                DropdownButtonFormField<SellableProductVariant?>(
+                  key: ValueKey(
+                    'var-${_selectedProduct?.id}-${_selectedVariant?.id}',
+                  ),
+                  initialValue: productVariants.contains(_selectedVariant)
+                      ? _selectedVariant
+                      : null,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Variant *',
+                    hintText: 'Select product variant',
+                    isDense: true,
+                  ),
+                  items: productVariants.map((v) {
+                    final vCost = v.effectiveBuyingPrice(
+                      _selectedProduct!.buyingPrice,
+                    );
+                    return DropdownMenuItem<SellableProductVariant?>(
+                      value: v,
+                      child: Text(
+                        '${v.displaySummary} (Stock: ${v.stockQuantity} • Cost: ${DashboardFormatters.currency(vCost, showDecimals: true)})',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                    );
+                  }).toList(),
+                  onChanged: _isSaving
+                      ? null
+                      : (val) {
+                          setState(() {
+                            _selectedVariant = val;
+                            _formError = null;
+                            if (val != null && _selectedProduct != null) {
+                              final vCost = val.effectiveBuyingPrice(
+                                _selectedProduct!.buyingPrice,
+                              );
+                              _costPriceCtrl.text =
+                                  CostingUtils.formatDecimalInput(vCost);
+                            }
+                          });
+                        },
+                ),
+                if (_selectedVariant != null && _selectedProduct != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      'Current variant stock: ${_selectedVariant!.stockQuantity} ${_selectedProduct!.unit} • Current avg cost: ${DashboardFormatters.currency(_selectedVariant!.effectiveBuyingPrice(_selectedProduct!.buyingPrice), showDecimals: true)}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.textSecondary,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+              ],
+              const SizedBox(height: 10),
+
+              // Quantity, Purchase Price & Optional Discount
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _qtyCtrl,
+                      enabled: !_isSaving,
+                      inputFormatters: widget.intFormatters,
+                      keyboardType: TextInputType.number,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: 'Quantity *',
+                        isDense: true,
+                      ),
+                      onChanged: (_) => setState(() => _formError = null),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: _costPriceCtrl,
+                      enabled: !_isSaving,
+                      inputFormatters: widget.decimalFormatters,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: 'Purchase Price *',
+                        prefixText: '${AppStrings.currency} ',
+                        isDense: true,
+                      ),
+                      onChanged: (_) => setState(() => _formError = null),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: _discountCtrl,
+                      enabled: !_isSaving,
+                      inputFormatters: widget.decimalFormatters,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      style: const TextStyle(fontSize: 13),
+                      decoration: InputDecoration(
+                        labelText: 'Discount (Optional)',
+                        prefixText: '${AppStrings.currency} ',
+                        isDense: true,
+                      ),
+                      onChanged: (_) => setState(() => _formError = null),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // Payment Method & Paid Amount
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _paymentMethod,
+                      decoration: const InputDecoration(
+                        labelText: 'Payment Method',
+                        isDense: true,
+                      ),
+                      items: const ['Cash', 'Bank', 'Credit']
+                          .map(
+                            (m) => DropdownMenuItem(
+                              value: m,
+                              child: Text(
+                                m,
+                                style: const TextStyle(fontSize: 12.5),
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: _isSaving
+                          ? null
+                          : (val) {
+                              if (val != null) {
+                                setState(() {
+                                  _paymentMethod = val;
+                                  _formError = null;
+                                  if (val == 'Credit') {
+                                    _paidManuallyEdited = true;
+                                    _paidAmountCtrl.text = '0';
+                                  } else {
+                                    _paidManuallyEdited = false;
+                                    _paidAmountCtrl.text =
+                                        CostingUtils.formatDecimalInput(total);
+                                  }
+                                });
+                              }
+                            },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: _paidAmountCtrl,
+                      enabled: !_isSaving && _paymentMethod != 'Credit',
+                      inputFormatters: widget.decimalFormatters,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: 'Paid Amount',
+                        prefixText: '${AppStrings.currency} ',
+                        hintText: _paymentMethod == 'Credit'
+                            ? '0'
+                            : CostingUtils.formatDecimalInput(total),
+                        isDense: true,
+                      ),
+                      onChanged: (_) => setState(() {
+                        _paidManuallyEdited = true;
+                        _formError = null;
+                      }),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+
+              // Notes (Optional)
+              TextField(
+                controller: _notesCtrl,
+                enabled: !_isSaving,
+                maxLines: 2,
+                style: const TextStyle(fontSize: 12.5),
+                decoration: const InputDecoration(
+                  labelText: 'Notes (Optional)',
+                  hintText: 'Invoice reference, courier, or warranty notes',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // Totals Summary Strip
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: AppTheme.subtlePanelDecoration(),
+                child: Column(
+                  children: [
+                    if (qty > 0) ...[
+                      widget.infoRowBuilder(
+                        'Effective Net Unit Cost',
+                        DashboardFormatters.currency(
+                          effectiveNetUnitCost,
+                          showDecimals: true,
+                        ),
+                        valueColor: AppColors.secondary,
+                      ),
+                      const SizedBox(height: 4),
+                    ],
+                    widget.infoRowBuilder(
+                      'Total Amount',
+                      DashboardFormatters.currency(total, showDecimals: true),
+                      valueColor: AppColors.primaryDark,
+                      isBold: true,
+                    ),
+                    const SizedBox(height: 4),
+                    widget.infoRowBuilder(
+                      'Paid Amount',
+                      DashboardFormatters.currency(paid, showDecimals: true),
+                      valueColor: AppColors.success,
+                    ),
+                    const SizedBox(height: 4),
+                    widget.infoRowBuilder(
+                      'Remaining Balance',
+                      DashboardFormatters.currency(
+                        remaining,
+                        showDecimals: true,
+                      ),
+                      valueColor: remaining > 0
+                          ? AppColors.danger
+                          : AppColors.textSecondary,
+                      isBold: remaining > 0,
+                    ),
+                  ],
+                ),
+              ),
+
+              if (_formError != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _formError!,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.danger,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton.icon(
+          onPressed: _isSaving
+              ? null
+              : () async {
+                  if (_selectedProduct == null) {
+                    setState(
+                      () => _formError = 'Please select a product to purchase.',
+                    );
+                    return;
+                  }
+                  if (hasVariants && _selectedVariant == null) {
+                    setState(
+                      () => _formError =
+                          'Please select a product variant to purchase.',
+                    );
+                    return;
+                  }
+                  if (qty <= 0) {
+                    setState(
+                      () => _formError = 'Quantity must be at least 1.',
+                    );
+                    return;
+                  }
+                  if (parsedCost == null || cost < 0) {
+                    setState(
+                      () => _formError =
+                          'Enter a valid non-negative purchase price.',
+                    );
+                    return;
+                  }
+                  if (parsedDiscount == null || discount < 0) {
+                    setState(
+                      () => _formError = 'Discount cannot be negative.',
+                    );
+                    return;
+                  }
+                  if (discount > rawSubtotal + 0.0001) {
+                    setState(
+                      () => _formError = 'Discount cannot exceed item subtotal.',
+                    );
+                    return;
+                  }
+                  if (paid < 0 || paid > total + 0.01) {
+                    setState(
+                      () => _formError =
+                          'Paid amount cannot exceed total purchase amount.',
+                    );
+                    return;
+                  }
+
+                  final due = (total - paid) > 0 ? (total - paid) : 0.0;
+                  final status = due <= 0
+                      ? 'Paid'
+                      : (paid > 0 ? 'Partial' : 'Due');
+
+                  final netUnitCost = CostingUtils.calculateNetPurchaseUnitCost(
+                    quantity: qty,
+                    grossUnitCost: cost,
+                    discountAmount: appliedDiscount,
+                  );
+                  final item = PurchaseItem(
+                    productId: _selectedProduct!.id!,
+                    productName: _selectedProduct!.name,
+                    variantId: _selectedVariant?.id,
+                    variantLabel: _selectedVariant?.displaySummary,
+                    sku: _selectedVariant?.sku ?? _selectedProduct!.sku,
+                    quantity: qty,
+                    grossUnitCost: cost,
+                    discountAmount: appliedDiscount,
+                    costPrice: netUnitCost,
+                    subtotal: total,
+                  );
+
+                  final noteParts = <String>[];
+                  if (appliedDiscount > 0) {
+                    noteParts.add(
+                      'Discount: ${DashboardFormatters.currency(appliedDiscount, showDecimals: true)}',
+                    );
+                  }
+                  if (_notesCtrl.text.trim().isNotEmpty) {
+                    noteParts.add(_notesCtrl.text.trim());
+                  }
+
+                  final purchase = Purchase(
+                    supplierId: _selectedSupplier?.id,
+                    supplierName: _selectedSupplier?.name ?? 'General Supplier',
+                    invoiceNo: _invoiceCtrl.text.trim().isNotEmpty
+                        ? _invoiceCtrl.text.trim()
+                        : 'PO-${DateTime.now().millisecondsSinceEpoch}',
+                    totalAmount: total,
+                    paidAmount: paid,
+                    dueAmount: due,
+                    paymentStatus: status,
+                    paymentMethod: _paymentMethod,
+                    purchaseDate: _purchaseDate,
+                    notes: noteParts.isNotEmpty ? noteParts.join(' • ') : null,
+                    items: [item],
+                  );
+
+                  setState(() {
+                    _isSaving = true;
+                    _formError = null;
+                  });
+                  try {
+                    await widget.purchaseRepo.addPurchase(purchase);
+                  } catch (e) {
+                    if (!mounted) return;
+                    setState(() {
+                      _isSaving = false;
+                      _formError = e
+                          .toString()
+                          .replaceFirst('Bad state: ', '')
+                          .replaceFirst('Invalid argument(s): ', '');
+                    });
+                    return;
+                  }
+
+                  if (!context.mounted) return;
+                  Navigator.pop(context, qty);
+                },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+          ),
+          icon: _isSaving
+              ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Icon(Icons.check_rounded, size: 16),
+          label: Text(_isSaving ? 'Saving...' : 'Save Purchase'),
+        ),
+      ],
+    );
+  }
+}
+
+class _PurchaseReturnDialog extends StatefulWidget {
+  final Purchase purchase;
+  final double payablePreview;
+  final double pendingRefundPreview;
+  final PurchaseRepository purchaseRepo;
+  final _InfoRowBuilder infoRowBuilder;
+
+  const _PurchaseReturnDialog({
+    required this.purchase,
+    required this.payablePreview,
+    required this.pendingRefundPreview,
+    required this.purchaseRepo,
+    required this.infoRowBuilder,
+  });
+
+  @override
+  State<_PurchaseReturnDialog> createState() => _PurchaseReturnDialogState();
+}
+
+class _PurchaseReturnDialogState extends State<_PurchaseReturnDialog> {
+  late final TextEditingController _reasonCtrl;
+  bool _isSubmitting = false;
+  String? _returnError;
+
+  @override
+  void initState() {
+    super.initState();
+    _reasonCtrl = TextEditingController(text: 'Damaged stock');
+  }
+
+  @override
+  void dispose() {
+    _reasonCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final purchase = widget.purchase;
+
+    return AlertDialog(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+      ),
+      title: const Text(
+        'Return Purchase to Supplier',
+        style: AppTheme.cardTitleStyle,
+      ),
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Purchase ID: ${purchase.invoiceNo} • Supplier: ${purchase.supplierName}',
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            if (purchase.items.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              ...purchase.items.map(
+                (it) => Text(
+                  '• ${it.displayName} × ${it.quantity}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: AppTheme.subtlePanelDecoration(),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  widget.infoRowBuilder(
+                    'Return Value',
+                    DashboardFormatters.currency(
+                      purchase.totalAmount,
+                      showDecimals: true,
+                    ),
+                    valueColor: AppColors.danger,
+                    isBold: true,
+                  ),
+                  if (widget.payablePreview > 0)
+                    widget.infoRowBuilder(
+                      'Payable Balance Reduction',
+                      DashboardFormatters.currency(
+                        widget.payablePreview,
+                        showDecimals: true,
+                      ),
+                      valueColor: AppColors.secondary,
+                    ),
+                  if (widget.pendingRefundPreview > 0) ...[
+                    widget.infoRowBuilder(
+                      'Pending Supplier Refund / Credit',
+                      DashboardFormatters.currency(
+                        widget.pendingRefundPreview,
+                        showDecimals: true,
+                      ),
+                      valueColor: AppColors.warning,
+                      isBold: true,
+                    ),
+                    const SizedBox(height: 2),
+                    const Text(
+                      'Paid amount will be tracked as pending supplier refund/credit (not subtracted from unrelated payables).',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _reasonCtrl,
+              enabled: !_isSubmitting,
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 13,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Return Reason',
+                hintText: 'e.g. Defective, damaged packaging',
+              ),
+            ),
+            if (_returnError != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _returnError!,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  color: AppColors.danger,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSubmitting ? null : () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: _isSubmitting
+              ? null
+              : () async {
+                  setState(() {
+                    _isSubmitting = true;
+                    _returnError = null;
+                  });
+                  final ret = PurchaseReturn(
+                    purchaseId: purchase.id,
+                    supplierId: purchase.supplierId,
+                    supplierName: purchase.supplierName,
+                    totalAmount: purchase.totalAmount,
+                    reason: _reasonCtrl.text.trim(),
+                    itemsJson: PurchaseItem.encodeList(purchase.items),
+                  );
+
+                  try {
+                    await widget.purchaseRepo.addPurchaseReturn(
+                      ret,
+                      purchase.items,
+                    );
+                  } catch (e) {
+                    if (!mounted) return;
+                    setState(() {
+                      _isSubmitting = false;
+                      _returnError = e
+                          .toString()
+                          .replaceFirst('Bad state: ', '')
+                          .replaceFirst('Invalid argument(s): ', '');
+                    });
+                    return;
+                  }
+
+                  if (!context.mounted) return;
+                  Navigator.pop(context, true);
+                },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.danger,
+            foregroundColor: Colors.white,
+          ),
+          child: Text(_isSubmitting ? 'Processing...' : 'Confirm Return'),
+        ),
+      ],
     );
   }
 }
