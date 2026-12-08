@@ -5,6 +5,7 @@ import '../../models/customer_model.dart';
 import '../../models/dashboard_models.dart';
 import '../../models/product_model.dart';
 import '../../models/supplier_model.dart';
+import '../../utils/accounting_display_utils.dart';
 import '../../utils/constants.dart';
 
 class _ChatMessage {
@@ -183,15 +184,28 @@ class _DashboardChatbotState extends State<DashboardChatbot>
         q.contains('aaj') ||
         q.contains('daily') ||
         (q.contains('profit') && !q.contains('period'))) {
+      final todaySalesText = d.todaySales != null
+          ? DashboardFormatters.currency(d.todaySales!)
+          : '${AccountingDisplayUtils.incompleteLabel} (${AccountingDisplayUtils.verifiedBasisCurrencyNote(d.todaySalesVerifiedBasis, d.todayIncompleteRevenueCount)})';
+      final todayProfitText = d.todaySalesProfit != null
+          ? DashboardFormatters.currency(d.todaySalesProfit!)
+          : '${AccountingDisplayUtils.incompleteLabel} (${AccountingDisplayUtils.verifiedBasisCurrencyNote(d.todaySalesProfitVerifiedBasis, d.todayIncompleteProfitCount)})';
+      final periodSalesText = d.periodSales != null
+          ? DashboardFormatters.currency(d.periodSales!)
+          : '${AccountingDisplayUtils.incompleteLabel} (${AccountingDisplayUtils.verifiedBasisCurrencyNote(d.periodSalesVerifiedBasis, d.periodIncompleteRevenueCount)})';
+      final periodProfitText = d.periodSalesProfit != null
+          ? DashboardFormatters.currency(d.periodSalesProfit!)
+          : '${AccountingDisplayUtils.incompleteLabel} (${AccountingDisplayUtils.verifiedBasisCurrencyNote(d.periodSalesProfitVerifiedBasis, d.periodIncompleteProfitCount)})';
+
       return _ChatMessage(
         text:
-            'Today\'s Sales Summary:\n'
-            '• Sales: ${DashboardFormatters.currency(d.todaySales)}\n'
-            '• Orders: ${d.todaySalesCount} sale${d.todaySalesCount == 1 ? '' : 's'}\n'
-            '• Realized Profit: ${DashboardFormatters.currency(d.todaySalesProfit)}\n\n'
+            'Today\'s Net Sales Summary (Pre-Tax):\n'
+            '• Net Sales: $todaySalesText\n'
+            '• Active Orders: ${d.todaySalesCount} sale${d.todaySalesCount == 1 ? '' : 's'}\n'
+            '• Gross Profit: $todayProfitText\n\n'
             'Selected Period (${d.rangeDescription}):\n'
-            '• Period Sales: ${DashboardFormatters.currency(d.periodSales)}\n'
-            '• Period Profit: ${DashboardFormatters.currency(d.periodSalesProfit)}',
+            '• Period Net Sales: $periodSalesText\n'
+            '• Period Gross Profit: $periodProfitText',
         isUser: false,
         timestamp: now,
         actionLabel: 'Open Sales',
@@ -325,7 +339,13 @@ class _DashboardChatbotState extends State<DashboardChatbot>
         final p = e.value;
         final brandTag =
             (p.brand != null && p.brand!.trim().isNotEmpty) ? ' (${p.brand})' : '';
-        return '${e.key + 1}. ${p.productName}$brandTag — ${p.unitsSold} sold, ${DashboardFormatters.currency(p.revenue)}';
+        final unitsText = p.unitsSold != null
+            ? '${p.unitsSold} sold'
+            : 'Units Incomplete (verified: ${p.verifiedBasisUnitsSold})';
+        final revText = p.revenue != null
+            ? DashboardFormatters.currency(p.revenue!)
+            : 'Incomplete (verified: ${DashboardFormatters.currency(p.verifiedBasisRevenue)})';
+        return '${e.key + 1}. ${p.displayName}$brandTag — $unitsText, $revText';
       }).join('\n');
 
       return _ChatMessage(
@@ -351,7 +371,13 @@ class _DashboardChatbotState extends State<DashboardChatbot>
       }
 
       final lines = d.brandPerformance.take(5).map((b) {
-        return '• ${b.brand} — ${b.productCount} prod, ${b.unitsSold} sold, Rev: ${DashboardFormatters.currency(b.revenue)}, Stock: ${DashboardFormatters.currency(b.stockValue)}';
+        final unitsText = b.unitsSold != null
+            ? '${b.unitsSold} sold'
+            : 'Units Incomplete';
+        final revText = b.revenue != null
+            ? DashboardFormatters.currency(b.revenue!)
+            : 'Incomplete (verified: ${DashboardFormatters.currency(b.verifiedBasisRevenue)})';
+        return '• ${b.brand} — ${b.productCount} prod, $unitsText, Rev: $revText, Stock: ${DashboardFormatters.currency(b.stockValue)}';
       }).join('\n');
 
       return _ChatMessage(
@@ -405,14 +431,23 @@ class _DashboardChatbotState extends State<DashboardChatbot>
 
     // 9. Sales & Purchases Period Summary
     if (q.contains('sale') || q.contains('purchase') || q.contains('summary')) {
-      final diff = d.periodSales - d.periodNetPurchases;
+      final periodSalesText = d.periodSales != null
+          ? DashboardFormatters.currency(d.periodSales!)
+          : '${AccountingDisplayUtils.incompleteLabel} (${AccountingDisplayUtils.verifiedBasisCurrencyNote(d.periodSalesVerifiedBasis, d.periodIncompleteRevenueCount)})';
+      final diffText = d.periodSales != null
+          ? DashboardFormatters.currency(d.periodSales! - d.periodNetPurchases)
+          : AccountingDisplayUtils.incompleteLabel;
+      final profitText = d.periodSalesProfit != null
+          ? DashboardFormatters.currency(d.periodSalesProfit!)
+          : '${AccountingDisplayUtils.incompleteLabel} (${AccountingDisplayUtils.verifiedBasisCurrencyNote(d.periodSalesProfitVerifiedBasis, d.periodIncompleteProfitCount)})';
+
       return _ChatMessage(
         text:
             'Period Summary (${d.rangeDescription}):\n'
-            '• Period Sales: ${DashboardFormatters.currency(d.periodSales)} (${d.periodSalesCount} sales)\n'
+            '• Period Net Sales (Pre-Tax): $periodSalesText (${d.periodSalesCount} sales)\n'
             '• Net Purchases: ${DashboardFormatters.currency(d.periodNetPurchases)} (${d.periodPurchasesCount} POs)\n'
-            '• Sales - Net Purchases: ${DashboardFormatters.currency(diff)}\n'
-            '• Sales Profit: ${DashboardFormatters.currency(d.periodSalesProfit)}',
+            '• Sales - Net Purchases: $diffText\n'
+            '• Gross Profit: $profitText',
         isUser: false,
         timestamp: now,
         actionLabel: 'Open Reports',

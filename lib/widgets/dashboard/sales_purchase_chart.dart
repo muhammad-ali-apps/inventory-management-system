@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/dashboard_models.dart';
+import '../../utils/accounting_display_utils.dart';
 import '../../utils/constants.dart';
 
 enum _ChartDisplayMode { bars, line }
@@ -9,18 +10,28 @@ enum _ChartDisplayMode { bars, line }
 class SalesPurchaseChart extends StatefulWidget {
   final List<DashboardChartBucket> buckets;
   final String rangeDescription;
-  final double totalSales;
+  final double? totalSales;
+  final double totalSalesVerifiedBasis;
+  final int incompleteSalesCount;
   final double totalNetPurchases;
-  final double totalSalesProfit;
+  final double? totalSalesProfit;
+  final double totalSalesProfitVerifiedBasis;
+  final int incompleteProfitCount;
 
   const SalesPurchaseChart({
     super.key,
     required this.buckets,
     required this.rangeDescription,
     required this.totalSales,
+    double? totalSalesVerifiedBasis,
+    this.incompleteSalesCount = 0,
     required this.totalNetPurchases,
     required this.totalSalesProfit,
-  });
+    double? totalSalesProfitVerifiedBasis,
+    this.incompleteProfitCount = 0,
+  }) : totalSalesVerifiedBasis = totalSalesVerifiedBasis ?? (totalSales ?? 0.0),
+       totalSalesProfitVerifiedBasis =
+           totalSalesProfitVerifiedBasis ?? (totalSalesProfit ?? 0.0);
 
   @override
   State<SalesPurchaseChart> createState() => _SalesPurchaseChartState();
@@ -39,12 +50,16 @@ class _SalesPurchaseChartState extends State<SalesPurchaseChart> {
   Widget build(BuildContext context) {
     final bool hasAnyData = widget.buckets.any(
       (b) =>
-          b.salesTotal > 0 ||
+          b.plotSalesTotal > 0 ||
+          b.salesCount > 0 ||
           b.netPurchasesTotal != 0 ||
           b.grossPurchasesTotal > 0,
     );
-    final double salesMinusPurchases =
-        widget.totalSales - widget.totalNetPurchases;
+    final bool salesIncomplete = widget.totalSales == null;
+    final bool profitIncomplete = widget.totalSalesProfit == null;
+    final double? salesMinusPurchases = widget.totalSales != null
+        ? (widget.totalSales! - widget.totalNetPurchases)
+        : null;
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -122,9 +137,20 @@ class _SalesPurchaseChartState extends State<SalesPurchaseChart> {
               runSpacing: 10,
               children: [
                 _MiniSummaryItem(
-                  label: 'Period Sales',
-                  value: DashboardFormatters.currency(widget.totalSales),
-                  color: AppColors.primaryDark,
+                  label: 'Period Net Sales (Pre-Tax)',
+                  value: salesIncomplete
+                      ? AccountingDisplayUtils.incompleteLabel
+                      : DashboardFormatters.currency(widget.totalSales!),
+                  subtitle: salesIncomplete
+                      ? AccountingDisplayUtils.verifiedBasisCurrencyNote(
+                          widget.totalSalesVerifiedBasis,
+                          widget.incompleteSalesCount,
+                        )
+                      : null,
+                  showWarningIcon: salesIncomplete,
+                  color: salesIncomplete
+                      ? AppColors.warning
+                      : AppColors.primaryDark,
                 ),
                 _MiniSummaryItem(
                   label: 'Net Purchases',
@@ -133,17 +159,33 @@ class _SalesPurchaseChartState extends State<SalesPurchaseChart> {
                 ),
                 _MiniSummaryItem(
                   label: 'Sales - Net Purchases',
-                  value: DashboardFormatters.currency(salesMinusPurchases),
-                  color: salesMinusPurchases >= 0
-                      ? AppColors.textPrimary
-                      : AppColors.danger,
+                  value: salesMinusPurchases == null
+                      ? AccountingDisplayUtils.incompleteLabel
+                      : DashboardFormatters.currency(salesMinusPurchases),
+                  showWarningIcon: salesMinusPurchases == null,
+                  color: salesMinusPurchases == null
+                      ? AppColors.warning
+                      : (salesMinusPurchases >= 0
+                            ? AppColors.textPrimary
+                            : AppColors.danger),
                 ),
                 _MiniSummaryItem(
-                  label: 'Sales Profit',
-                  value: DashboardFormatters.currency(widget.totalSalesProfit),
-                  color: widget.totalSalesProfit >= 0
-                      ? AppColors.success
-                      : AppColors.danger,
+                  label: 'Gross Profit',
+                  value: profitIncomplete
+                      ? AccountingDisplayUtils.incompleteLabel
+                      : DashboardFormatters.currency(widget.totalSalesProfit!),
+                  subtitle: profitIncomplete
+                      ? AccountingDisplayUtils.verifiedBasisCurrencyNote(
+                          widget.totalSalesProfitVerifiedBasis,
+                          widget.incompleteProfitCount,
+                        )
+                      : null,
+                  showWarningIcon: profitIncomplete,
+                  color: profitIncomplete
+                      ? AppColors.warning
+                      : (widget.totalSalesProfit! >= 0
+                            ? AppColors.success
+                            : AppColors.danger),
                 ),
               ],
             ),
@@ -263,10 +305,27 @@ class _SalesPurchaseChartState extends State<SalesPurchaseChart> {
               ),
               const SizedBox(height: 6),
               _TooltipRow(
-                dotColor: AppColors.accent,
-                label: 'Sales (${bucket.salesCount})',
-                value: DashboardFormatters.currency(bucket.salesTotal),
+                dotColor: bucket.isSalesComplete
+                    ? AppColors.accent
+                    : AppColors.warning,
+                label: 'Net Sales (${bucket.salesCount})',
+                value: bucket.salesTotal != null
+                    ? DashboardFormatters.currency(bucket.salesTotal!)
+                    : AccountingDisplayUtils.incompleteLabel,
               ),
+              if (!bucket.isSalesComplete) ...[
+                const SizedBox(height: 2),
+                Text(
+                  AccountingDisplayUtils.verifiedBasisCurrencyNote(
+                    bucket.verifiedBasisSalesTotal,
+                    bucket.incompleteSalesCount,
+                  ),
+                  style: const TextStyle(
+                    color: Color(0xFFFCD34D),
+                    fontSize: 9.5,
+                  ),
+                ),
+              ],
               const SizedBox(height: 3),
               _TooltipRow(
                 dotColor: const Color(0xFF93C5FD),
@@ -297,11 +356,15 @@ class _SalesPurchaseChartState extends State<SalesPurchaseChart> {
                     ),
                   ),
                   Text(
-                    DashboardFormatters.currency(bucket.netCashFlow),
+                    bucket.netCashFlow != null
+                        ? DashboardFormatters.currency(bucket.netCashFlow!)
+                        : AccountingDisplayUtils.incompleteLabel,
                     style: TextStyle(
-                      color: bucket.netCashFlow >= 0
-                          ? AppColors.accent
-                          : const Color(0xFFFDA4AF),
+                      color: bucket.netCashFlow == null
+                          ? const Color(0xFFFCD34D)
+                          : (bucket.netCashFlow! >= 0
+                                ? AppColors.accent
+                                : const Color(0xFFFDA4AF)),
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                       fontFeatures: const [FontFeature.tabularFigures()],
@@ -386,7 +449,7 @@ class _SalesPurchaseChartPainter extends CustomPainter {
 
     double maxVal = 0.0;
     for (final b in buckets) {
-      maxVal = math.max(maxVal, math.max(0.0, b.salesTotal));
+      maxVal = math.max(maxVal, math.max(0.0, b.plotSalesTotal));
       maxVal = math.max(maxVal, math.max(0.0, b.netPurchasesTotal));
     }
     if (maxVal <= 0) maxVal = 1000.0;
@@ -492,7 +555,8 @@ class _SalesPurchaseChartPainter extends CustomPainter {
       final bool isHover = hoveredIndex == i;
       final double cx = plotLeft + (i + 0.5) * stepX;
 
-      final double salesH = (math.max(0.0, b.salesTotal) / niceMax) * plotHeight;
+      final double salesH =
+          (math.max(0.0, b.plotSalesTotal) / niceMax) * plotHeight;
       final double purchaseH =
           (math.max(0.0, b.netPurchasesTotal) / niceMax) * plotHeight;
 
@@ -507,7 +571,10 @@ class _SalesPurchaseChartPainter extends CustomPainter {
           topLeft: const Radius.circular(3),
           topRight: const Radius.circular(3),
         );
-        canvas.drawRRect(rect, isHover ? salesHoverPaint : salesPaint);
+        final Paint effectiveSalesPaint = !b.isSalesComplete
+            ? (Paint()..color = AppColors.warning)
+            : (isHover ? salesHoverPaint : salesPaint);
+        canvas.drawRRect(rect, effectiveSalesPaint);
       }
 
       if (purchaseH > 0.5) {
@@ -541,7 +608,7 @@ class _SalesPurchaseChartPainter extends CustomPainter {
       final b = buckets[i];
       final double cx = plotLeft + (i + 0.5) * stepX;
       final double sY =
-          plotBottom - (math.max(0.0, b.salesTotal) / niceMax) * plotHeight;
+          plotBottom - (math.max(0.0, b.plotSalesTotal) / niceMax) * plotHeight;
       final double pY = plotBottom -
           (math.max(0.0, b.netPurchasesTotal) / niceMax) * plotHeight;
       salesPoints.add(Offset(cx, sY));
@@ -737,11 +804,15 @@ class _ModeToggle extends StatelessWidget {
 class _MiniSummaryItem extends StatelessWidget {
   final String label;
   final String value;
+  final String? subtitle;
+  final bool showWarningIcon;
   final Color color;
 
   const _MiniSummaryItem({
     required this.label,
     required this.value,
+    this.subtitle,
+    this.showWarningIcon = false,
     required this.color,
   });
 
@@ -760,15 +831,39 @@ class _MiniSummaryItem extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 2),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: 13.5,
-            fontWeight: FontWeight.w800,
-            color: color,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (showWarningIcon) ...[
+              const Icon(
+                Icons.warning_amber_rounded,
+                size: 14,
+                color: AppColors.warning,
+              ),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
+                color: color,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
         ),
+        if (subtitle != null) ...[
+          const SizedBox(height: 1),
+          Text(
+            subtitle!,
+            style: const TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w500,
+              color: AppColors.warning,
+            ),
+          ),
+        ],
       ],
     );
   }

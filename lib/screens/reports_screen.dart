@@ -18,7 +18,9 @@ import '../models/sale_model.dart';
 import '../models/sale_return_model.dart';
 import '../services/invoice_service.dart';
 import '../services/report_pdf_service.dart';
+import '../utils/accounting_display_utils.dart';
 import '../utils/constants.dart';
+import '../utils/sales_accounting_utils.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/dashboard/common/custom_date_range_dialog.dart';
 import '../widgets/responsive_scaffold.dart';
@@ -26,31 +28,110 @@ import '../widgets/responsive_scaffold.dart';
 class _TrendBucket {
   final String label;
   final String tooltipTitle;
-  final double salesAmount;
+  final double? salesAmount;
+  final double verifiedBasisSalesAmount;
+  final bool isComplete;
+  final int incompleteCount;
   final int ordersCount;
 
   const _TrendBucket({
     required this.label,
     required this.tooltipTitle,
     required this.salesAmount,
+    required this.verifiedBasisSalesAmount,
+    required this.isComplete,
+    required this.incompleteCount,
     required this.ordersCount,
   });
+
+  double get plotSalesAmount => salesAmount ?? verifiedBasisSalesAmount;
 }
 
 class _TopProductRow {
   final String productName;
-  final int unitsSold;
-  final double revenue;
+  final int? unitsSold;
+  final int verifiedBasisUnitsSold;
+  final double? revenue;
+  final double verifiedBasisRevenue;
+  final bool isQuantityComplete;
+  final bool isRevenueComplete;
 
   const _TopProductRow({
     required this.productName,
     required this.unitsSold,
+    required this.verifiedBasisUnitsSold,
     required this.revenue,
+    required this.verifiedBasisRevenue,
+    required this.isQuantityComplete,
+    required this.isRevenueComplete,
   });
 }
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key});
+
+  /// Builds a [ReportPdfData] snapshot using a pre-computed [activeRange] and
+  /// [periodLabel] so PDF sections stay strictly aligned with on-screen
+  /// analytics even if midnight passes between computation and export.
+  static ReportPdfData buildPdfDataFromSnapshot({
+    required DateTimeRange? activeRange,
+    required String periodLabel,
+    required DateTime generatedAt,
+    required PeriodSalesAccountingResult salesAccounting,
+    required double inventoryCostValue,
+    required double inventoryRetailValue,
+    required int totalProductsCount,
+    required int lowStockCount,
+    required List<ReportChartPoint> trendPoints,
+    required List<ReportTopProduct> topProducts,
+    required List<Sale> allPeriodSales,
+    required List<SaleReturn> allSaleReturns,
+    required List<Purchase> allPurchases,
+    required List<PurchaseReturn> allPurchaseReturns,
+    required List<Investment> allInvestments,
+    required List<ReportCustomerPayment> periodCustomerPayments,
+  }) {
+    bool inRange(DateTime date) {
+      if (activeRange == null) return true;
+      return !date.isBefore(activeRange.start) &&
+          !date.isAfter(activeRange.end);
+    }
+
+    final periodPurchases = allPurchases
+        .where((p) => inRange(p.purchaseDate))
+        .toList();
+    final periodPurchaseReturns = allPurchaseReturns
+        .where((r) => inRange(r.returnDate))
+        .toList();
+    final periodSaleReturns = allSaleReturns
+        .where((r) => inRange(r.returnDate))
+        .toList();
+    final periodInvestments = allInvestments
+        .where(
+          (inv) =>
+              (inv.type == 'expense' || inv.type == 'other') &&
+              inRange(inv.date),
+        )
+        .toList();
+
+    return ReportPdfData(
+      periodLabel: periodLabel,
+      generatedAt: generatedAt,
+      salesAccounting: salesAccounting,
+      inventoryCostValue: inventoryCostValue,
+      inventoryRetailValue: inventoryRetailValue,
+      totalProductsCount: totalProductsCount,
+      lowStockCount: lowStockCount,
+      trendPoints: trendPoints,
+      topProducts: topProducts,
+      allPeriodSales: allPeriodSales,
+      periodSaleReturns: periodSaleReturns,
+      periodPurchases: periodPurchases,
+      periodPurchaseReturns: periodPurchaseReturns,
+      periodInvestments: periodInvestments,
+      periodCustomerPayments: periodCustomerPayments,
+    );
+  }
 
   @override
   State<ReportsScreen> createState() => _ReportsScreenState();
@@ -80,25 +161,26 @@ class _ReportsScreenState extends State<ReportsScreen>
   // Reporting period: 'daily', 'weekly', 'monthly', 'all', 'custom'
   String _timeRange = 'monthly';
   DateTimeRange? _customDateRange;
+  bool _hasComputedAnalytics = false;
+  DateTimeRange? _computedActiveRange;
+  String _computedPeriodLabel = '';
 
   // Cached source data from SQLite
   List<Sale> _allSales = [];
+  List<SaleReturn> _allSaleReturns = [];
   List<Investment> _allInvestments = [];
 
-  // Period-filtered datasets & KPIs
-  List<Sale> _periodSales = [];
-  List<Sale> _tableSales = [];
+  // Period-filtered datasets & canonical accounting results
+  PeriodSalesAccountingResult _periodAccounting =
+      SalesAccountingUtils.computePeriodAccounting(
+        sales: const [],
+        saleReturns: const [],
+      );
+  List<Sale> _allPeriodSales = [];
+  List<SaleAccountingResult> _activeSaleResults = [];
+  List<SaleAccountingResult> _tableSaleResults = [];
   List<_TrendBucket> _trendBuckets = [];
   List<_TopProductRow> _topProducts = [];
-
-  double _totalRevenue = 0.0;
-  double _totalCost = 0.0;
-  double _grossProfit = 0.0;
-  double _totalExpenses = 0.0;
-  int _operatingExpenseCount = 0;
-  double _netProfit = 0.0;
-  int _totalOrders = 0;
-  int _totalUnitsSold = 0;
 
   // Current inventory snapshot (independent of reporting period)
   double _inventoryCostValue = 0.0;
@@ -177,8 +259,7 @@ class _ReportsScreenState extends State<ReportsScreen>
     return !date.isBefore(range.start) && !date.isAfter(range.end);
   }
 
-  String get _activePeriodLabel {
-    final now = DateTime.now();
+  String _formatPeriodLabel(DateTime now) {
     switch (_timeRange) {
       case 'daily':
         return 'Today (${_dateFmt.format(now)})';
@@ -198,6 +279,10 @@ class _ReportsScreenState extends State<ReportsScreen>
     }
   }
 
+  String get _activePeriodLabel => _computedPeriodLabel.isNotEmpty
+      ? _computedPeriodLabel
+      : _formatPeriodLabel(DateTime.now());
+
   String get _customRangeButtonLabel {
     if (_timeRange == 'custom' && _customDateRange != null) {
       final start = _shortDayFmt.format(_customDateRange!.start);
@@ -207,24 +292,11 @@ class _ReportsScreenState extends State<ReportsScreen>
     return 'Custom Date Range';
   }
 
-  /// Computes true Cost of Goods Sold (COGS) for a single completed sale:
-  /// uses item-level buyingPrice * quantity from cartItems when present (multi-item POS),
-  /// falling back to sale.buyingPrice * sale.quantity for single-item sales.
-  double _saleCogs(Sale sale) {
-    final items = sale.cartItems;
-    if (items.isNotEmpty) {
-      return items.fold<double>(
-        0.0,
-        (sum, item) => sum + (item.buyingPrice * item.quantity),
-      );
-    }
-    return sale.buyingPrice * sale.quantity;
-  }
-
-  String _paymentStatusLabel(Sale sale) {
-    if (sale.dueAmount <= 0) return 'Paid';
-    if (sale.paidAmount > 0) return 'Partial';
-    return 'Unpaid';
+  String _paymentStatusLabel(SaleAccountingResult acc) {
+    return AccountingDisplayUtils.formatPaymentStatus(
+      acc.effectivePaymentStatus,
+      useShortPartial: true,
+    );
   }
 
   Future<void> _loadReports({bool showFullLoader = false}) async {
@@ -235,6 +307,7 @@ class _ReportsScreenState extends State<ReportsScreen>
     try {
       final results = await Future.wait<dynamic>([
         _saleRepo.getAllSales(),
+        _saleRepo.getAllSaleReturns(),
         _investmentRepo.getAllInvestments(),
         _productRepo.getTotalStockValue(),
         _productRepo.getTotalRetailValue(),
@@ -244,13 +317,15 @@ class _ReportsScreenState extends State<ReportsScreen>
 
       if (!mounted) return;
       final sales = results[0] as List<Sale>;
-      final investments = results[1] as List<Investment>;
-      final inventoryCost = results[2] as double;
-      final inventoryRetail = results[3] as double;
-      final products = results[4] as List;
-      final lowStock = results[5] as List;
+      final saleReturns = results[1] as List<SaleReturn>;
+      final investments = results[2] as List<Investment>;
+      final inventoryCost = results[3] as double;
+      final inventoryRetail = results[4] as double;
+      final products = results[5] as List;
+      final lowStock = results[6] as List;
 
       _allSales = sales;
+      _allSaleReturns = saleReturns;
       _allInvestments = investments;
       _inventoryCostValue = inventoryCost;
       _inventoryRetailValue = inventoryRetail;
@@ -269,79 +344,71 @@ class _ReportsScreenState extends State<ReportsScreen>
   void _recomputeAnalytics() {
     final now = DateTime.now();
     final activeRange = _resolveActiveDateRange(now);
+    final periodLabel = _formatPeriodLabel(now);
 
-    // Active (non-returned) sales within selected reporting period
-    final periodSales = _allSales
-        .where((s) => s.isReturned == 0 && _isInRange(s.saleDate, activeRange))
-        .toList();
+    // Canonical Schema v9 period accounting (Policy 1A sale-date netting,
+    // Policy 2A strict independent completeness, Policy 3A pre-tax revenue &
+    // gross/net profit excluding tax).
+    final periodAccounting = SalesAccountingUtils.computePeriodAccounting(
+      sales: _allSales,
+      saleReturns: _allSaleReturns,
+      investments: _allInvestments,
+      startDate: activeRange?.start,
+      endDate: activeRange?.end,
+    );
 
-    // Operating expenses ONLY (type == 'expense'); exclude owner capital ('other')
-    // and stock purchases ('product_purchase') so owner capital is never treated as expense.
-    double periodExpenses = 0.0;
-    int expenseCount = 0;
-    for (final inv in _allInvestments) {
-      if (inv.type == 'expense' && _isInRange(inv.date, activeRange)) {
-        periodExpenses += inv.amount;
-        expenseCount++;
-      }
+    final allPeriodSales = _allSales
+        .where((s) => _isInRange(s.saleDate, activeRange))
+        .toList(growable: false);
+
+    final activeSaleResults = periodAccounting.saleResults
+        .where((r) => !r.isFullyReturned)
+        .toList(growable: false);
+
+    // Variant-aware top-selling products via canonical engine (Decision #3)
+    final itemNetStats = SalesAccountingUtils.computeItemNetStats(
+      sales: _allSales,
+      saleReturns: _allSaleReturns,
+      startDate: activeRange?.start,
+      endDate: activeRange?.end,
+    );
+
+    final topProducts = <_TopProductRow>[];
+    for (final stat in itemNetStats) {
+      final bool isNetZeroComplete =
+          stat.isQuantityComplete &&
+          (stat.netQuantity ?? 0) <= 0 &&
+          stat.isRevenueComplete &&
+          (stat.netPreTaxRevenue ?? 0.0) <= SalesAccountingUtils.epsilon;
+      if (isNetZeroComplete) continue;
+
+      topProducts.add(
+        _TopProductRow(
+          productName: stat.displayName,
+          unitsSold: stat.netQuantity,
+          verifiedBasisUnitsSold: stat.verifiedBasisNetQuantity,
+          revenue: stat.netPreTaxRevenue,
+          verifiedBasisRevenue: stat.verifiedBasisNetPreTaxRevenue,
+          isQuantityComplete: stat.isQuantityComplete,
+          isRevenueComplete: stat.isRevenueComplete,
+        ),
+      );
     }
+    topProducts.sort(
+      (a, b) => (b.revenue ?? b.verifiedBasisRevenue).compareTo(
+        a.revenue ?? a.verifiedBasisRevenue,
+      ),
+    );
 
-    double revenue = 0.0;
-    double cogs = 0.0;
-    int units = 0;
-
-    final productUnits = <String, int>{};
-    final productRevenue = <String, double>{};
-
-    for (final s in periodSales) {
-      revenue += s.totalAmount;
-      cogs += _saleCogs(s);
-      units += s.quantity;
-
-      final items = s.cartItems;
-      if (items.isNotEmpty) {
-        for (final item in items) {
-          final key = item.productName.trim().isNotEmpty
-              ? item.productName.trim()
-              : 'Unnamed Item';
-          productUnits[key] = (productUnits[key] ?? 0) + item.quantity;
-          productRevenue[key] =
-              (productRevenue[key] ?? 0.0) + (item.unitPrice * item.quantity);
-        }
-      } else {
-        final key = s.productName.trim().isNotEmpty
-            ? s.productName.trim()
-            : 'Unnamed Item';
-        productUnits[key] = (productUnits[key] ?? 0) + s.quantity;
-        productRevenue[key] = (productRevenue[key] ?? 0.0) + s.totalAmount;
-      }
-    }
-
-    final topProducts = productRevenue.entries
-        .map(
-          (e) => _TopProductRow(
-            productName: e.key,
-            unitsSold: productUnits[e.key] ?? 0,
-            revenue: e.value,
-          ),
-        )
-        .toList()
-      ..sort((a, b) => b.revenue.compareTo(a.revenue));
-
-    final grossProfit = revenue - cogs;
-    final netProfit = grossProfit - periodExpenses;
-    final buckets = _buildTrendBuckets(periodSales, activeRange, now);
+    final buckets = _buildTrendBuckets(activeSaleResults, activeRange, now);
 
     setState(() {
-      _periodSales = periodSales;
-      _totalRevenue = revenue;
-      _totalCost = cogs;
-      _grossProfit = grossProfit;
-      _totalExpenses = periodExpenses;
-      _operatingExpenseCount = expenseCount;
-      _netProfit = netProfit;
-      _totalOrders = periodSales.length;
-      _totalUnitsSold = units;
+      _hasComputedAnalytics = true;
+      _computedActiveRange = activeRange;
+      _computedPeriodLabel = periodLabel;
+      _periodAccounting = periodAccounting;
+      _allPeriodSales = allPeriodSales;
+      _activeSaleResults = activeSaleResults;
       _trendBuckets = buckets;
       _topProducts = topProducts.take(5).toList();
       _hoveredBucketIndex = null;
@@ -352,8 +419,37 @@ class _ReportsScreenState extends State<ReportsScreen>
     _applyTableFilters();
   }
 
+  _TrendBucket _aggregateBucket({
+    required String label,
+    required String tooltipTitle,
+    required Iterable<SaleAccountingResult> sales,
+  }) {
+    double verifiedTotal = 0.0;
+    bool complete = true;
+    int incompleteCount = 0;
+    int count = 0;
+    for (final r in sales) {
+      count++;
+      if (r.isRevenueComplete && r.netPreTaxRevenue != null) {
+        verifiedTotal += r.netPreTaxRevenue!;
+      } else {
+        complete = false;
+        incompleteCount++;
+      }
+    }
+    return _TrendBucket(
+      label: label,
+      tooltipTitle: tooltipTitle,
+      salesAmount: complete ? verifiedTotal : null,
+      verifiedBasisSalesAmount: verifiedTotal,
+      isComplete: complete,
+      incompleteCount: incompleteCount,
+      ordersCount: count,
+    );
+  }
+
   List<_TrendBucket> _buildTrendBuckets(
-    List<Sale> sales,
+    List<SaleAccountingResult> sales,
     DateTimeRange? range,
     DateTime now,
   ) {
@@ -366,31 +462,28 @@ class _ReportsScreenState extends State<ReportsScreen>
         '4p–8p',
         '8p–12a',
       ];
-      final totals = List<double>.filled(6, 0.0);
-      final counts = List<int>.filled(6, 0);
+      final grouped = List.generate(6, (_) => <SaleAccountingResult>[]);
       for (final s in sales) {
-        final slot = (s.saleDate.hour ~/ 4).clamp(0, 5);
-        totals[slot] += s.totalAmount;
-        counts[slot] += 1;
+        final slot = (s.sale.saleDate.hour ~/ 4).clamp(0, 5);
+        grouped[slot].add(s);
       }
       return List.generate(
         6,
-        (i) => _TrendBucket(
+        (i) => _aggregateBucket(
           label: labels[i],
           tooltipTitle: '${_shortDayFmt.format(now)} (${labels[i]})',
-          salesAmount: totals[i],
-          ordersCount: counts[i],
+          sales: grouped[i],
         ),
       );
     }
 
     if (_timeRange == 'all') {
       if (sales.isEmpty) return const [];
-      DateTime minDate = sales.first.saleDate;
-      DateTime maxDate = sales.first.saleDate;
+      DateTime minDate = sales.first.sale.saleDate;
+      DateTime maxDate = sales.first.sale.saleDate;
       for (final s in sales) {
-        if (s.saleDate.isBefore(minDate)) minDate = s.saleDate;
-        if (s.saleDate.isAfter(maxDate)) maxDate = s.saleDate;
+        if (s.sale.saleDate.isBefore(minDate)) minDate = s.sale.saleDate;
+        if (s.sale.saleDate.isAfter(maxDate)) maxDate = s.sale.saleDate;
       }
 
       final startMonth = DateTime(minDate.year, minDate.month, 1);
@@ -410,21 +503,18 @@ class _ReportsScreenState extends State<ReportsScreen>
         );
       }
 
-      final totals = <String, double>{};
-      final counts = <String, int>{};
+      final grouped = <String, List<SaleAccountingResult>>{};
       for (final s in sales) {
-        final key = '${s.saleDate.year}-${s.saleDate.month}';
-        totals[key] = (totals[key] ?? 0.0) + s.totalAmount;
-        counts[key] = (counts[key] ?? 0) + 1;
+        final key = '${s.sale.saleDate.year}-${s.sale.saleDate.month}';
+        grouped.putIfAbsent(key, () => []).add(s);
       }
       final shortMonthFmt = DateFormat('MMM yy');
       return months.map((m) {
         final key = '${m.year}-${m.month}';
-        return _TrendBucket(
+        return _aggregateBucket(
           label: shortMonthFmt.format(m),
           tooltipTitle: _monthYearFmt.format(m),
-          salesAmount: totals[key] ?? 0.0,
-          ordersCount: counts[key] ?? 0,
+          sales: grouped[key] ?? const <SaleAccountingResult>[],
         );
       }).toList();
     }
@@ -450,21 +540,17 @@ class _ReportsScreenState extends State<ReportsScreen>
         final weekEnd = cursor.add(const Duration(days: 6));
         final cappedEnd = weekEnd.isAfter(endDay) ? endDay : weekEnd;
         final endMoment = _endOfDay(cappedEnd);
-        double total = 0.0;
-        int count = 0;
-        for (final s in sales) {
-          if (!s.saleDate.isBefore(cursor) && !s.saleDate.isAfter(endMoment)) {
-            total += s.totalAmount;
-            count++;
-          }
-        }
+        final inWeek = sales.where(
+          (s) =>
+              !s.sale.saleDate.isBefore(cursor) &&
+              !s.sale.saleDate.isAfter(endMoment),
+        );
         buckets.add(
-          _TrendBucket(
+          _aggregateBucket(
             label: _shortDayFmt.format(cursor),
             tooltipTitle:
                 '${_shortDayFmt.format(cursor)} – ${_shortDayFmt.format(cappedEnd)}',
-            salesAmount: total,
-            ordersCount: count,
+            sales: inWeek,
           ),
         );
         cursor = cursor.add(const Duration(days: 7));
@@ -487,39 +573,35 @@ class _ReportsScreenState extends State<ReportsScreen>
       months.add(cursor);
       cursor = DateTime(cursor.year, cursor.month + 1, 1);
     }
-    final totals = <String, double>{};
-    final counts = <String, int>{};
+    final grouped = <String, List<SaleAccountingResult>>{};
     for (final s in sales) {
-      final key = '${s.saleDate.year}-${s.saleDate.month}';
-      totals[key] = (totals[key] ?? 0.0) + s.totalAmount;
-      counts[key] = (counts[key] ?? 0) + 1;
+      final key = '${s.sale.saleDate.year}-${s.sale.saleDate.month}';
+      grouped.putIfAbsent(key, () => []).add(s);
     }
     final shortMonthFmt = DateFormat('MMM yy');
     return months.map((m) {
       final key = '${m.year}-${m.month}';
-      return _TrendBucket(
+      return _aggregateBucket(
         label: shortMonthFmt.format(m),
         tooltipTitle: _monthYearFmt.format(m),
-        salesAmount: totals[key] ?? 0.0,
-        ordersCount: counts[key] ?? 0,
+        sales: grouped[key] ?? const <SaleAccountingResult>[],
       );
     }).toList();
   }
 
   List<_TrendBucket> _buildDailyBuckets(
-    List<Sale> sales,
+    List<SaleAccountingResult> sales,
     DateTime start,
     DateTime end,
   ) {
     final startDay = _startOfDay(start);
     final endDay = _startOfDay(end);
-    final totals = <String, double>{};
-    final counts = <String, int>{};
+    final grouped = <String, List<SaleAccountingResult>>{};
 
     for (final s in sales) {
-      final key = '${s.saleDate.year}-${s.saleDate.month}-${s.saleDate.day}';
-      totals[key] = (totals[key] ?? 0.0) + s.totalAmount;
-      counts[key] = (counts[key] ?? 0) + 1;
+      final d = s.sale.saleDate;
+      final key = '${d.year}-${d.month}-${d.day}';
+      grouped.putIfAbsent(key, () => []).add(s);
     }
 
     final buckets = <_TrendBucket>[];
@@ -527,11 +609,10 @@ class _ReportsScreenState extends State<ReportsScreen>
     while (!cursor.isAfter(endDay)) {
       final key = '${cursor.year}-${cursor.month}-${cursor.day}';
       buckets.add(
-        _TrendBucket(
+        _aggregateBucket(
           label: _shortDayFmt.format(cursor),
           tooltipTitle: _dateFmt.format(cursor),
-          salesAmount: totals[key] ?? 0.0,
-          ordersCount: counts[key] ?? 0,
+          sales: grouped[key] ?? const <SaleAccountingResult>[],
         ),
       );
       cursor = cursor.add(const Duration(days: 1));
@@ -541,9 +622,10 @@ class _ReportsScreenState extends State<ReportsScreen>
 
   void _applyTableFilters() {
     final q = _searchQuery.trim().toLowerCase();
-    final filtered = _periodSales.where((sale) {
+    final filtered = _activeSaleResults.where((acc) {
+      final sale = acc.sale;
       if (_paymentFilter != 'All Payments') {
-        if (_paymentStatusLabel(sale) != _paymentFilter) return false;
+        if (_paymentStatusLabel(acc) != _paymentFilter) return false;
       }
       if (q.isNotEmpty) {
         final inv = InvoiceService.getInvoiceNumber(sale).toLowerCase();
@@ -563,7 +645,7 @@ class _ReportsScreenState extends State<ReportsScreen>
     }).toList();
 
     setState(() {
-      _tableSales = filtered;
+      _tableSaleResults = filtered;
     });
   }
 
@@ -653,49 +735,32 @@ class _ReportsScreenState extends State<ReportsScreen>
 
   Future<({Uint8List bytes, String fileName})> _generateReportPdfBytes() async {
     final now = DateTime.now();
-    final activeRange = _resolveActiveDateRange(now);
+    final activeRange = _hasComputedAnalytics
+        ? _computedActiveRange
+        : _resolveActiveDateRange(now);
+    final periodLabel = _computedPeriodLabel.isNotEmpty
+        ? _computedPeriodLabel
+        : _formatPeriodLabel(now);
 
     final extraResults = await Future.wait<dynamic>([
       _purchaseRepo.getAllPurchases(),
       _purchaseRepo.getAllPurchaseReturns(),
-      _saleRepo.getAllSaleReturns(),
       _loadCustomerPaymentsInRange(activeRange),
     ]);
 
     final allPurchases = extraResults[0] as List<Purchase>;
     final allPurchaseReturns = extraResults[1] as List<PurchaseReturn>;
-    final allSaleReturns = extraResults[2] as List<SaleReturn>;
     final periodCustomerPayments =
-        extraResults[3] as List<ReportCustomerPayment>;
+        extraResults[2] as List<ReportCustomerPayment>;
 
-    final periodPurchases = allPurchases
-        .where((p) => _isInRange(p.purchaseDate, activeRange))
-        .toList();
-    final periodPurchaseReturns = allPurchaseReturns
-        .where((r) => _isInRange(r.returnDate, activeRange))
-        .toList();
-    final periodSaleReturns = allSaleReturns
-        .where((r) => _isInRange(r.returnDate, activeRange))
-        .toList();
-    final periodInvestments = _allInvestments
-        .where(
-          (inv) =>
-              (inv.type == 'expense' || inv.type == 'other') &&
-              _isInRange(inv.date, activeRange),
-        )
-        .toList();
-
-    final reportData = ReportPdfData(
-      periodLabel: _activePeriodLabel,
+    // Reuse the exact on-screen canonical PeriodSalesAccountingResult, cached
+    // active date range / period label, and variant-aware top products to
+    // guarantee strict on-screen vs PDF parity even across midnight rollover.
+    final reportData = ReportsScreen.buildPdfDataFromSnapshot(
+      activeRange: activeRange,
+      periodLabel: periodLabel,
       generatedAt: now,
-      totalRevenue: _totalRevenue,
-      totalCost: _totalCost,
-      grossProfit: _grossProfit,
-      totalExpenses: _totalExpenses,
-      operatingExpenseCount: _operatingExpenseCount,
-      netProfit: _netProfit,
-      totalOrders: _totalOrders,
-      totalUnitsSold: _totalUnitsSold,
+      salesAccounting: _periodAccounting,
       inventoryCostValue: _inventoryCostValue,
       inventoryRetailValue: _inventoryRetailValue,
       totalProductsCount: _totalProductsCount,
@@ -706,6 +771,8 @@ class _ReportsScreenState extends State<ReportsScreen>
               label: b.label,
               title: b.tooltipTitle,
               amount: b.salesAmount,
+              verifiedBasisAmount: b.verifiedBasisSalesAmount,
+              isComplete: b.isComplete,
               ordersCount: b.ordersCount,
             ),
           )
@@ -715,15 +782,19 @@ class _ReportsScreenState extends State<ReportsScreen>
             (p) => ReportTopProduct(
               productName: p.productName,
               unitsSold: p.unitsSold,
+              verifiedBasisUnitsSold: p.verifiedBasisUnitsSold,
               revenue: p.revenue,
+              verifiedBasisRevenue: p.verifiedBasisRevenue,
+              isQuantityComplete: p.isQuantityComplete,
+              isRevenueComplete: p.isRevenueComplete,
             ),
           )
           .toList(),
-      periodSales: _periodSales,
-      periodSaleReturns: periodSaleReturns,
-      periodPurchases: periodPurchases,
-      periodPurchaseReturns: periodPurchaseReturns,
-      periodInvestments: periodInvestments,
+      allPeriodSales: _allPeriodSales,
+      allSaleReturns: _allSaleReturns,
+      allPurchases: allPurchases,
+      allPurchaseReturns: allPurchaseReturns,
+      allInvestments: _allInvestments,
       periodCustomerPayments: periodCustomerPayments,
     );
 
@@ -1170,58 +1241,155 @@ class _ReportsScreenState extends State<ReportsScreen>
   }
 
   // ---------------------------------------------------------------------------
-  // Section 3: Financial Summary (4 Consistent KPI Cards)
+  // Section 3: Financial Summary (4 Consistent Canonical KPI Cards)
   // ---------------------------------------------------------------------------
 
+  Widget _buildIncompleteAccountingBanner() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.warningLight,
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        border: Border.all(color: AppColors.warning.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.warning_amber_rounded,
+            size: 18,
+            color: AppColors.warning,
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              AccountingDisplayUtils.buildPeriodWarningSummary(
+                _periodAccounting,
+              ),
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildFinancialSummarySection() {
-    final netMarginPct = _totalRevenue > 0
-        ? ((_netProfit / _totalRevenue) * 100).toStringAsFixed(1)
+    final p = _periodAccounting;
+    final bool salesIncomplete =
+        !p.isRevenueComplete || p.netPreTaxRevenue == null;
+    final bool cogsIncomplete = !p.isCogsComplete || p.netCogs == null;
+    final bool expensesIncomplete = p.operatingExpenses == null;
+    final bool netProfitIncomplete = !p.isProfitComplete || p.netProfit == null;
+
+    final int incRevCount =
+        AccountingDisplayUtils.countIncompleteRevenueSales(p);
+    final int incCogsCount = AccountingDisplayUtils.countIncompleteCogsSales(p);
+    final int incExpCount =
+        AccountingDisplayUtils.countInvalidExpenseRecords(p);
+    final int incNetProfitCount =
+        AccountingDisplayUtils.countIncompleteNetProfitRecords(p);
+
+    final netMarginPct =
+        (!salesIncomplete && !netProfitIncomplete && p.netPreTaxRevenue! > 0)
+        ? ((p.netProfit! / p.netPreTaxRevenue!) * 100).toStringAsFixed(1)
         : null;
 
     final cards = [
       _buildFinancialKpiCard(
-        label: 'Gross Sales',
-        value: DashboardFormatters.currency(_totalRevenue),
-        subtitle: 'Total sales revenue in period',
+        label: 'Net Sales (Pre-Tax)',
+        value: salesIncomplete
+            ? AccountingDisplayUtils.incompleteLabel
+            : DashboardFormatters.currency(p.netPreTaxRevenue!),
+        subtitle: salesIncomplete
+            ? AccountingDisplayUtils.verifiedBasisCurrencyNote(
+                p.verifiedBasisNetPreTaxRevenue,
+                incRevCount,
+              )
+            : (p.periodReturnActivityCount > 0
+                  ? 'Pre-tax after returns • ${p.periodReturnActivityCount} return(s) in period'
+                  : 'Pre-tax net revenue in period'),
         icon: Icons.payments_outlined,
-        iconColor: AppColors.primary,
-        iconBg: AppColors.primaryLight,
-        valueColor: AppColors.secondary,
+        iconColor: salesIncomplete ? AppColors.warning : AppColors.primary,
+        iconBg: salesIncomplete ? AppColors.warningLight : AppColors.primaryLight,
+        valueColor: salesIncomplete ? AppColors.warning : AppColors.secondary,
+        showWarningIcon: salesIncomplete,
       ),
       _buildFinancialKpiCard(
-        label: 'Cost of Goods Sold (COGS)',
-        value: DashboardFormatters.currency(_totalCost),
-        subtitle: 'Direct cost of items sold',
+        label: 'Net COGS',
+        value: cogsIncomplete
+            ? AccountingDisplayUtils.incompleteLabel
+            : DashboardFormatters.currency(p.netCogs!),
+        subtitle: cogsIncomplete
+            ? AccountingDisplayUtils.verifiedBasisCurrencyNote(
+                p.verifiedBasisNetCogs,
+                incCogsCount,
+              )
+            : 'Direct cost after returned COGS',
         icon: Icons.inventory_2_outlined,
-        iconColor: AppColors.navyMuted,
-        iconBg: AppColors.surfaceSubtle,
-        valueColor: AppColors.secondary,
+        iconColor: cogsIncomplete ? AppColors.warning : AppColors.navyMuted,
+        iconBg: cogsIncomplete
+            ? AppColors.warningLight
+            : AppColors.surfaceSubtle,
+        valueColor: cogsIncomplete ? AppColors.warning : AppColors.secondary,
+        showWarningIcon: cogsIncomplete,
       ),
       _buildFinancialKpiCard(
         label: 'Operating Expenses',
-        value: DashboardFormatters.currency(_totalExpenses),
-        subtitle: _operatingExpenseCount > 0
-            ? '$_operatingExpenseCount recorded expense${_operatingExpenseCount == 1 ? '' : 's'}'
-            : 'No expenses in period',
+        value: expensesIncomplete
+            ? AccountingDisplayUtils.incompleteLabel
+            : DashboardFormatters.currency(p.operatingExpenses!),
+        subtitle: expensesIncomplete
+            ? AccountingDisplayUtils.verifiedBasisCurrencyNote(
+                p.verifiedBasisOperatingExpenses,
+                incExpCount,
+              )
+            : (p.operatingExpenseCount > 0
+                  ? '${p.operatingExpenseCount} recorded expense${p.operatingExpenseCount == 1 ? '' : 's'}'
+                  : 'No expenses in period'),
         icon: Icons.receipt_long_outlined,
         iconColor: AppColors.warning,
         iconBg: AppColors.warningLight,
-        valueColor: AppColors.secondary,
+        valueColor: expensesIncomplete
+            ? AppColors.warning
+            : AppColors.secondary,
+        showWarningIcon: expensesIncomplete,
       ),
       _buildFinancialKpiCard(
         label: 'Net Profit',
-        value: DashboardFormatters.currency(_netProfit),
-        subtitle: netMarginPct != null
-            ? '$netMarginPct% net margin • After COGS & expenses'
-            : 'Sales minus COGS & expenses',
-        icon: _netProfit >= 0
-            ? Icons.trending_up_rounded
-            : Icons.trending_down_rounded,
-        iconColor: _netProfit >= 0 ? AppColors.success : AppColors.danger,
-        iconBg: _netProfit >= 0
-            ? AppColors.successLight
-            : AppColors.dangerLight,
-        valueColor: _netProfit >= 0 ? AppColors.success : AppColors.danger,
+        value: netProfitIncomplete
+            ? AccountingDisplayUtils.incompleteLabel
+            : DashboardFormatters.currency(p.netProfit!),
+        subtitle: netProfitIncomplete
+            ? AccountingDisplayUtils.verifiedBasisCurrencyNote(
+                p.verifiedBasisNetProfit,
+                incNetProfitCount,
+              )
+            : (netMarginPct != null
+                  ? '$netMarginPct% net margin • Pre-tax minus COGS & expenses'
+                  : 'Pre-tax sales minus COGS & expenses'),
+        icon: netProfitIncomplete
+            ? Icons.warning_amber_rounded
+            : (p.netProfit! >= 0
+                  ? Icons.trending_up_rounded
+                  : Icons.trending_down_rounded),
+        iconColor: netProfitIncomplete
+            ? AppColors.warning
+            : (p.netProfit! >= 0 ? AppColors.success : AppColors.danger),
+        iconBg: netProfitIncomplete
+            ? AppColors.warningLight
+            : (p.netProfit! >= 0
+                  ? AppColors.successLight
+                  : AppColors.dangerLight),
+        valueColor: netProfitIncomplete
+            ? AppColors.warning
+            : (p.netProfit! >= 0 ? AppColors.success : AppColors.danger),
+        showWarningIcon: netProfitIncomplete,
       ),
     ];
 
@@ -1278,6 +1446,7 @@ class _ReportsScreenState extends State<ReportsScreen>
     required Color iconColor,
     required Color iconBg,
     required Color valueColor,
+    bool showWarningIcon = false,
   }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14),
@@ -1311,24 +1480,43 @@ class _ReportsScreenState extends State<ReportsScreen>
                   overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: 3),
-                Text(
-                  value,
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    color: valueColor,
-                    letterSpacing: -0.25,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                Row(
+                  children: [
+                    if (showWarningIcon) ...[
+                      const Icon(
+                        Icons.warning_amber_rounded,
+                        size: 16,
+                        color: AppColors.warning,
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    Expanded(
+                      child: Text(
+                        value,
+                        style: TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
+                          color: valueColor,
+                          letterSpacing: -0.25,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 2),
                 Text(
                   subtitle,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11,
-                    color: AppColors.textMuted,
+                    color: showWarningIcon
+                        ? AppColors.warning
+                        : AppColors.textMuted,
+                    fontWeight: showWarningIcon
+                        ? FontWeight.w600
+                        : FontWeight.w400,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -1645,7 +1833,10 @@ class _ReportsScreenState extends State<ReportsScreen>
   }
 
   Widget _buildSalesTrendAndPerformanceCard() {
-    final hasSales = _trendBuckets.any((b) => b.salesAmount > 0);
+    final p = _periodAccounting;
+    final hasSales = _trendBuckets.any(
+      (b) => b.plotSalesAmount > 0 || b.ordersCount > 0,
+    );
     final hovered =
         (_hoveredBucketIndex != null &&
             _hoveredBucketIndex! >= 0 &&
@@ -1653,10 +1844,17 @@ class _ReportsScreenState extends State<ReportsScreen>
         ? _trendBuckets[_hoveredBucketIndex!]
         : null;
 
-    final avgOrderValue = _totalOrders > 0 ? _totalRevenue / _totalOrders : 0.0;
-    final grossMarginPct = _totalRevenue > 0
-        ? (_grossProfit / _totalRevenue) * 100
-        : 0.0;
+    final int activeOrders = p.activeSalesCount;
+    final double? avgOrderValue =
+        (p.netPreTaxRevenue != null)
+        ? (activeOrders > 0 ? p.netPreTaxRevenue! / activeOrders : 0.0)
+        : null;
+    final double? grossMarginPct =
+        (p.netPreTaxRevenue != null && p.grossProfit != null)
+        ? (p.netPreTaxRevenue! > 0
+              ? (p.grossProfit! / p.netPreTaxRevenue!) * 100
+              : 0.0)
+        : null;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -1681,7 +1879,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                       style: AppTheme.cardTitleStyle,
                     ),
                     Text(
-                      'Gross sales distribution for $_activePeriodLabel',
+                      'Net pre-tax sales distribution for $_activePeriodLabel',
                       style: AppTheme.cardSubtitleStyle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -1696,19 +1894,28 @@ class _ReportsScreenState extends State<ReportsScreen>
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: AppColors.primaryLight,
+                    color: hovered.isComplete
+                        ? AppColors.primaryLight
+                        : AppColors.warningLight,
                     borderRadius: BorderRadius.circular(AppTheme.radiusSm),
                     border: Border.all(
-                      color: AppColors.primary.withValues(alpha: 0.25),
+                      color: (hovered.isComplete
+                              ? AppColors.primary
+                              : AppColors.warning)
+                          .withValues(alpha: 0.35),
                     ),
                   ),
                   child: Text(
-                    '${hovered.tooltipTitle}: ${DashboardFormatters.currency(hovered.salesAmount)} (${hovered.ordersCount})',
-                    style: const TextStyle(
+                    hovered.salesAmount != null
+                        ? '${hovered.tooltipTitle}: ${DashboardFormatters.currency(hovered.salesAmount!)} (${hovered.ordersCount})'
+                        : '${hovered.tooltipTitle}: Incomplete (verified: ${DashboardFormatters.currency(hovered.verifiedBasisSalesAmount)}, ${hovered.incompleteCount} inc.)',
+                    style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
-                      color: AppColors.secondary,
-                      fontFeatures: [FontFeature.tabularFigures()],
+                      color: hovered.isComplete
+                          ? AppColors.secondary
+                          : AppColors.warning,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
@@ -1716,22 +1923,32 @@ class _ReportsScreenState extends State<ReportsScreen>
           ),
           const SizedBox(height: 12),
 
-          // Compact Sales Performance Strip (4 non-duplicated metrics)
+          // Compact Sales Performance Strip (4 canonical metrics)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: AppTheme.subtlePanelDecoration(),
             child: LayoutBuilder(
               builder: (context, stripConstraints) {
                 final stats = [
-                  _buildPerformanceMetric('Completed Sales', '$_totalOrders'),
-                  _buildPerformanceMetric('Units Sold', '$_totalUnitsSold'),
+                  _buildPerformanceMetric('Active Sales', '$activeOrders'),
+                  _buildPerformanceMetric(
+                    'Net Units Sold',
+                    AccountingDisplayUtils.formatCountOrIncomplete(p.netUnits),
+                    isWarning: p.netUnits == null,
+                  ),
                   _buildPerformanceMetric(
                     'Avg. Order Value',
-                    DashboardFormatters.currency(avgOrderValue),
+                    AccountingDisplayUtils.formatCurrencyOrIncomplete(
+                      avgOrderValue,
+                    ),
+                    isWarning: avgOrderValue == null,
                   ),
                   _buildPerformanceMetric(
                     'Gross Margin',
-                    '${grossMarginPct.toStringAsFixed(1)}%',
+                    grossMarginPct == null
+                        ? AccountingDisplayUtils.incompleteLabel
+                        : '${grossMarginPct.toStringAsFixed(1)}%',
+                    isWarning: grossMarginPct == null,
                   ),
                 ];
 
@@ -1837,7 +2054,11 @@ class _ReportsScreenState extends State<ReportsScreen>
     );
   }
 
-  Widget _buildPerformanceMetric(String label, String value) {
+  Widget _buildPerformanceMetric(
+    String label,
+    String value, {
+    bool isWarning = false,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -1855,11 +2076,11 @@ class _ReportsScreenState extends State<ReportsScreen>
         const SizedBox(height: 2),
         Text(
           value,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 14.5,
             fontWeight: FontWeight.w800,
-            color: AppColors.secondary,
-            fontFeatures: [FontFeature.tabularFigures()],
+            color: isWarning ? AppColors.warning : AppColors.secondary,
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -1870,7 +2091,7 @@ class _ReportsScreenState extends State<ReportsScreen>
 
   Widget _buildTopSellingProductsCard() {
     final maxProductRev = _topProducts.isNotEmpty
-        ? _topProducts.first.revenue
+        ? (_topProducts.first.revenue ?? _topProducts.first.verifiedBasisRevenue)
         : 0.0;
 
     return Container(
@@ -1976,8 +2197,12 @@ class _ReportsScreenState extends State<ReportsScreen>
     required _TopProductRow item,
     required double maxRevenue,
   }) {
+    final bool revIncomplete = !item.isRevenueComplete || item.revenue == null;
+    final bool qtyIncomplete =
+        !item.isQuantityComplete || item.unitsSold == null;
+    final double metricRev = item.revenue ?? item.verifiedBasisRevenue;
     final ratio = maxRevenue > 0
-        ? (item.revenue / maxRevenue).clamp(0.0, 1.0)
+        ? (metricRev / maxRevenue).clamp(0.0, 1.0)
         : 0.0;
 
     return Padding(
@@ -2015,44 +2240,85 @@ class _ReportsScreenState extends State<ReportsScreen>
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.only(right: 8),
-                  child: Text(
-                    item.productName,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.productName,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (revIncomplete)
+                        Text(
+                          'Verified basis: ${DashboardFormatters.currency(item.verifiedBasisRevenue)}',
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: AppColors.warning,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                    ],
                   ),
                 ),
               ),
               SizedBox(
                 width: 68,
                 child: Text(
-                  '${item.unitsSold}',
+                  qtyIncomplete
+                      ? AccountingDisplayUtils.incompleteLabel
+                      : '${item.unitsSold}',
                   textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: AppColors.textSecondary,
-                    fontFeatures: [FontFeature.tabularFigures()],
+                  style: TextStyle(
+                    fontSize: qtyIncomplete ? 11 : 12,
+                    fontWeight: qtyIncomplete
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                    color: qtyIncomplete
+                        ? AppColors.warning
+                        : AppColors.textSecondary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
               SizedBox(
                 width: 96,
-                child: Text(
-                  DashboardFormatters.currency(item.revenue),
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.secondary,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    if (revIncomplete) ...[
+                      const Icon(
+                        Icons.warning_amber_rounded,
+                        size: 12.5,
+                        color: AppColors.warning,
+                      ),
+                      const SizedBox(width: 2),
+                    ],
+                    Flexible(
+                      child: Text(
+                        revIncomplete
+                            ? AccountingDisplayUtils.incompleteLabel
+                            : DashboardFormatters.currency(item.revenue!),
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: revIncomplete
+                              ? AppColors.warning
+                              : AppColors.secondary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -2067,9 +2333,11 @@ class _ReportsScreenState extends State<ReportsScreen>
                 minHeight: 4.5,
                 backgroundColor: AppColors.surfaceSubtle,
                 valueColor: AlwaysStoppedAnimation<Color>(
-                  rank == 1
-                      ? AppColors.primary
-                      : AppColors.primary.withValues(alpha: 0.55),
+                  revIncomplete
+                      ? AppColors.warning
+                      : (rank == 1
+                            ? AppColors.primary
+                            : AppColors.primary.withValues(alpha: 0.55)),
                 ),
               ),
             ),
@@ -2085,8 +2353,8 @@ class _ReportsScreenState extends State<ReportsScreen>
 
   Widget _buildSalesTransactionsSection() {
     final visibleRows = _showAllTransactions
-        ? _tableSales
-        : _tableSales.take(25).toList();
+        ? _tableSaleResults
+        : _tableSaleResults.take(25).toList();
 
     return Container(
       decoration: AppTheme.cardDecoration(),
@@ -2130,7 +2398,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                                   borderRadius: BorderRadius.circular(999),
                                 ),
                                 child: Text(
-                                  '${_tableSales.length}',
+                                  '${_tableSaleResults.length}',
                                   style: const TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w700,
@@ -2323,12 +2591,12 @@ class _ReportsScreenState extends State<ReportsScreen>
           const Divider(height: 1, color: AppColors.cardBorder),
 
           // Empty State or Desktop Table
-          if (_periodSales.isEmpty)
+          if (_activeSaleResults.isEmpty)
             _buildCompactEmptyPanel(
               icon: Icons.receipt_long_outlined,
               title: 'No Sales Transactions in This Period',
               description:
-                  'Completed sales during the selected period will appear here.',
+                  'Active sales during the selected period will appear here.',
               actionLabel: 'Create New Sale',
               actionIcon: Icons.add_rounded,
               isPrimaryAction: true,
@@ -2339,7 +2607,7 @@ class _ReportsScreenState extends State<ReportsScreen>
               },
               minHeight: 190,
             )
-          else if (_tableSales.isEmpty)
+          else if (_tableSaleResults.isEmpty)
             _buildCompactEmptyPanel(
               icon: Icons.search_off_rounded,
               title: 'No Matching Transactions Found',
@@ -2411,7 +2679,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                               Expanded(
                                 flex: 13,
                                 child: Text(
-                                  'TOTAL',
+                                  'NET SALES',
                                   textAlign: TextAlign.right,
                                   style: AppTheme.tableHeaderStyle,
                                 ),
@@ -2458,7 +2726,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                         ),
 
                         // Pagination Footer if > 25 rows
-                        if (_tableSales.length > 25) ...[
+                        if (_tableSaleResults.length > 25) ...[
                           const Divider(height: 1, color: AppColors.cardBorder),
                           Padding(
                             padding: const EdgeInsets.symmetric(
@@ -2469,7 +2737,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text(
-                                  'Showing ${visibleRows.length} of ${_tableSales.length} transactions',
+                                  'Showing ${visibleRows.length} of ${_tableSaleResults.length} transactions',
                                   style: const TextStyle(
                                     fontSize: 11.5,
                                     color: AppColors.textSecondary,
@@ -2488,7 +2756,7 @@ class _ReportsScreenState extends State<ReportsScreen>
                                   child: Text(
                                     _showAllTransactions
                                         ? 'Show recent 25'
-                                        : 'Show all ${_tableSales.length}',
+                                        : 'Show all ${_tableSaleResults.length}',
                                     style: const TextStyle(fontSize: 12),
                                   ),
                                 ),
@@ -2507,15 +2775,16 @@ class _ReportsScreenState extends State<ReportsScreen>
     );
   }
 
-  Widget _buildTransactionRow(Sale sale) {
+  Widget _buildTransactionRow(SaleAccountingResult acc) {
+    final sale = acc.sale;
     final invoiceNo = InvoiceService.getInvoiceNumber(sale);
-    final status = _paymentStatusLabel(sale);
+    final status = _paymentStatusLabel(acc);
     final Color statusFg;
     final Color statusBg;
     if (status == 'Paid') {
       statusFg = AppColors.success;
       statusBg = AppColors.successLight;
-    } else if (status == 'Partial') {
+    } else if (status == 'Partial' || status == 'Incomplete') {
       statusFg = AppColors.warning;
       statusBg = AppColors.warningLight;
     } else {
@@ -2526,6 +2795,10 @@ class _ReportsScreenState extends State<ReportsScreen>
     final customerName = (sale.customerName?.trim().isNotEmpty == true)
         ? sale.customerName!.trim()
         : 'Walk-in Customer';
+    final bool revIncomplete =
+        !acc.isRevenueComplete || acc.netPreTaxRevenue == null;
+    final bool profitIncomplete =
+        !acc.isProfitComplete || acc.grossProfit == null;
 
     return Material(
       color: AppColors.surface,
@@ -2541,16 +2814,31 @@ class _ReportsScreenState extends State<ReportsScreen>
                 flex: 14,
                 child: Padding(
                   padding: const EdgeInsets.only(right: 8),
-                  child: Text(
-                    invoiceNo,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.secondary,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        invoiceNo,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.secondary,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (acc.isPartiallyReturned)
+                        const Text(
+                          'Partial Return',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.warning,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -2626,10 +2914,16 @@ class _ReportsScreenState extends State<ReportsScreen>
                         overflow: TextOverflow.ellipsis,
                       ),
                       Text(
-                        '${sale.quantity} unit${sale.quantity == 1 ? '' : 's'} • ${sale.paymentMethod}',
-                        style: const TextStyle(
+                        acc.netQuantity == null
+                            ? 'Units: Incomplete • ${sale.paymentMethod}'
+                            : (acc.returnedQuantity > 0
+                                  ? '${acc.netQuantity} net (${acc.returnedQuantity} ret) • ${sale.paymentMethod}'
+                                  : '${acc.netQuantity} unit${acc.netQuantity == 1 ? '' : 's'} • ${sale.paymentMethod}'),
+                        style: TextStyle(
                           fontSize: 10.5,
-                          color: AppColors.textMuted,
+                          color: acc.netQuantity == null
+                              ? AppColors.warning
+                              : AppColors.textMuted,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -2639,35 +2933,43 @@ class _ReportsScreenState extends State<ReportsScreen>
                 ),
               ),
 
-              // Total Amount
+              // Net Pre-Tax Revenue
               Expanded(
                 flex: 13,
                 child: Text(
-                  DashboardFormatters.currency(sale.totalAmount),
+                  revIncomplete
+                      ? AccountingDisplayUtils.incompleteLabel
+                      : DashboardFormatters.currency(acc.netPreTaxRevenue!),
                   textAlign: TextAlign.right,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
-                    color: AppColors.secondary,
-                    fontFeatures: [FontFeature.tabularFigures()],
+                    color: revIncomplete
+                        ? AppColors.warning
+                        : AppColors.secondary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
 
-              // Profit
+              // Net Gross Profit
               Expanded(
                 flex: 11,
                 child: Text(
-                  DashboardFormatters.currency(sale.profit),
+                  profitIncomplete
+                      ? AccountingDisplayUtils.incompleteLabel
+                      : DashboardFormatters.currency(acc.grossProfit!),
                   textAlign: TextAlign.right,
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color: sale.profit >= 0
-                        ? AppColors.success
-                        : AppColors.danger,
+                    color: profitIncomplete
+                        ? AppColors.warning
+                        : (acc.grossProfit! >= 0
+                              ? AppColors.success
+                              : AppColors.danger),
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                   maxLines: 1,
@@ -2856,6 +3158,12 @@ class _ReportsScreenState extends State<ReportsScreen>
                   _buildReportingPeriodBar(),
                   const SizedBox(height: 14),
                   _buildFinancialSummarySection(),
+                  if (AccountingDisplayUtils.hasAnyIncompleteDimension(
+                    _periodAccounting,
+                  )) ...[
+                    const SizedBox(height: 10),
+                    _buildIncompleteAccountingBanner(),
+                  ],
                   const SizedBox(height: 14),
                   _buildInventoryOverviewSection(),
                   const SizedBox(height: 14),
@@ -3110,7 +3418,7 @@ class _SalesTrendChartPainter extends CustomPainter {
 
     double maxVal = 0.0;
     for (final b in buckets) {
-      if (b.salesAmount > maxVal) maxVal = b.salesAmount;
+      if (b.plotSalesAmount > maxVal) maxVal = b.plotSalesAmount;
     }
     if (maxVal <= 0) maxVal = 100.0;
     final yMax = maxVal * 1.15;
@@ -3174,10 +3482,11 @@ class _SalesTrendChartPainter extends CustomPainter {
         );
       }
 
-      if (bucket.salesAmount > 0) {
+      final plotted = bucket.plotSalesAmount;
+      if (plotted > 0) {
         final barHeight = math.max(
           3.0,
-          (bucket.salesAmount / yMax) * plotHeight,
+          (plotted / yMax) * plotHeight,
         );
         final rect = RRect.fromRectAndCorners(
           Rect.fromLTWH(
@@ -3190,7 +3499,9 @@ class _SalesTrendChartPainter extends CustomPainter {
           topRight: const Radius.circular(4),
         );
         final barPaint = Paint()
-          ..color = isHovered ? AppColors.secondary : AppColors.primary;
+          ..color = !bucket.isComplete
+              ? AppColors.warning
+              : (isHovered ? AppColors.secondary : AppColors.primary);
         canvas.drawRRect(rect, barPaint);
       }
 

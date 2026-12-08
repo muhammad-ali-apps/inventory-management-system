@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../utils/accounting_display_utils.dart';
 import '../utils/constants.dart';
 import '../utils/costing_utils.dart';
+import '../utils/sales_accounting_utils.dart';
 import '../utils/stock_utils.dart';
 import 'compatibility_models.dart';
 import 'customer_model.dart';
 import 'product_model.dart';
 import 'purchase_model.dart';
 import 'sale_model.dart';
+import 'sale_return_model.dart';
 import 'supplier_model.dart';
 
 /// Date filter presets for the Dashboard.
@@ -43,7 +46,10 @@ extension DashboardDatePresetX on DashboardDatePreset {
 class DashboardChartBucket {
   final String label;
   final String tooltipTitle;
-  final double salesTotal;
+  final double? salesTotal;
+  final double verifiedBasisSalesTotal;
+  final bool isSalesComplete;
+  final int incompleteSalesCount;
   final double netPurchasesTotal;
   final double grossPurchasesTotal;
   final double purchaseReturnsTotal;
@@ -54,46 +60,87 @@ class DashboardChartBucket {
     required this.label,
     required this.tooltipTitle,
     required this.salesTotal,
+    double? verifiedBasisSalesTotal,
+    this.isSalesComplete = true,
+    this.incompleteSalesCount = 0,
     required this.netPurchasesTotal,
     required this.grossPurchasesTotal,
     required this.purchaseReturnsTotal,
     required this.salesCount,
     required this.purchasesCount,
-  });
+  }) : verifiedBasisSalesTotal = verifiedBasisSalesTotal ?? (salesTotal ?? 0.0);
 
-  double get netCashFlow => salesTotal - netPurchasesTotal;
+  double get plotSalesTotal => salesTotal ?? verifiedBasisSalesTotal;
+
+  double? get netCashFlow =>
+      salesTotal != null ? (salesTotal! - netPurchasesTotal) : null;
 }
 
-/// Ranked accessory sales item derived from real non-returned sales.
+/// Ranked accessory sales item derived from [SalesAccountingUtils.computeItemNetStats],
+/// keeping product variants as separate entries.
 class TopSellingProductStat {
   final String key;
   final int? productId;
+  final int? variantId;
   final String productName;
+  final String? variantLabel;
   final String? brand;
-  final int unitsSold;
-  final double revenue;
-  final double profit;
+  final int? unitsSold;
+  final int verifiedBasisUnitsSold;
+  final double? revenue;
+  final double verifiedBasisRevenue;
+  final double? profit;
+  final double verifiedBasisProfit;
+  final bool isQuantityComplete;
+  final bool isRevenueComplete;
+  final bool isProfitComplete;
 
   const TopSellingProductStat({
     required this.key,
     this.productId,
+    this.variantId,
     required this.productName,
+    this.variantLabel,
     this.brand,
     required this.unitsSold,
+    int? verifiedBasisUnitsSold,
     required this.revenue,
+    double? verifiedBasisRevenue,
     required this.profit,
-  });
+    double? verifiedBasisProfit,
+    this.isQuantityComplete = true,
+    this.isRevenueComplete = true,
+    this.isProfitComplete = true,
+  }) : verifiedBasisUnitsSold = verifiedBasisUnitsSold ?? (unitsSold ?? 0),
+       verifiedBasisRevenue = verifiedBasisRevenue ?? (revenue ?? 0.0),
+       verifiedBasisProfit = verifiedBasisProfit ?? (profit ?? 0.0);
+
+  String get displayName =>
+      (variantLabel != null && variantLabel!.trim().isNotEmpty)
+      ? '$productName (${variantLabel!.trim()})'
+      : productName;
+
+  bool get hasIncompleteAccounting =>
+      !isQuantityComplete || !isRevenueComplete || !isProfitComplete;
 }
 
-/// Brand-level performance computed from real `Product.brand` and sales.
+/// Brand-level performance computed from real `Product.brand` and canonical
+/// item-level net sales statistics.
 class BrandPerformanceStat {
   final String brand;
   final int productCount;
   final int totalStockUnits;
   final double stockValue;
-  final int unitsSold;
-  final double revenue;
-  final double profit;
+  final int? unitsSold;
+  final int verifiedBasisUnitsSold;
+  final double? revenue;
+  final double verifiedBasisRevenue;
+  final double? profit;
+  final double verifiedBasisProfit;
+  final bool isQuantityComplete;
+  final bool isRevenueComplete;
+  final bool isProfitComplete;
+  final int incompleteItemCount;
 
   const BrandPerformanceStat({
     required this.brand,
@@ -101,9 +148,21 @@ class BrandPerformanceStat {
     required this.totalStockUnits,
     required this.stockValue,
     required this.unitsSold,
+    int? verifiedBasisUnitsSold,
     required this.revenue,
+    double? verifiedBasisRevenue,
     required this.profit,
-  });
+    double? verifiedBasisProfit,
+    this.isQuantityComplete = true,
+    this.isRevenueComplete = true,
+    this.isProfitComplete = true,
+    this.incompleteItemCount = 0,
+  }) : verifiedBasisUnitsSold = verifiedBasisUnitsSold ?? (unitsSold ?? 0),
+       verifiedBasisRevenue = verifiedBasisRevenue ?? (revenue ?? 0.0),
+       verifiedBasisProfit = verifiedBasisProfit ?? (profit ?? 0.0);
+
+  bool get hasIncompleteAccounting =>
+      !isQuantityComplete || !isRevenueComplete || !isProfitComplete;
 }
 
 /// Category-wise stock breakdown computed strictly from real `products` and
@@ -158,11 +217,16 @@ class DashboardTransaction {
   final String paymentMethod;
   final String statusLabel;
   final double amount;
+  final double? netAmount;
   final double? profit;
   final double returnedAmount;
   final bool isReturnedSale;
+  final bool isPartiallyReturnedSale;
+  final bool isAmountIncomplete;
+  final bool isProfitIncomplete;
   final PurchaseReturnState purchaseReturnState;
   final Sale? sale;
+  final SaleAccountingResult? saleAccounting;
   final Purchase? purchase;
 
   const DashboardTransaction({
@@ -174,11 +238,16 @@ class DashboardTransaction {
     required this.paymentMethod,
     required this.statusLabel,
     required this.amount,
+    this.netAmount,
     this.profit,
     this.returnedAmount = 0.0,
     this.isReturnedSale = false,
+    this.isPartiallyReturnedSale = false,
+    this.isAmountIncomplete = false,
+    this.isProfitIncomplete = false,
     this.purchaseReturnState = PurchaseReturnState.none,
     this.sale,
+    this.saleAccounting,
     this.purchase,
   });
 }
@@ -238,15 +307,29 @@ class DashboardViewData {
   final DateTimeRange? activeRange;
   final String rangeDescription;
 
-  // KPI 1: Today's Sales (always today, excludes returned sales)
-  final double todaySales;
-  final double todaySalesProfit;
-  final int todaySalesCount;
+  // Canonical Schema v9 Sales Accounting snapshots
+  final PeriodSalesAccountingResult todaySalesAccounting;
+  final PeriodSalesAccountingResult periodSalesAccounting;
 
-  // Period Sales (date-range filtered, excludes returned sales)
-  final double periodSales;
-  final double periodSalesProfit;
+  // KPI 1: Today's Net Sales (Pre-Tax, sale-date attributed, null when incomplete)
+  final double? todaySales;
+  final double todaySalesVerifiedBasis;
+  final double? todaySalesProfit;
+  final double todaySalesProfitVerifiedBasis;
+  final int todaySalesCount;
+  final int todayIncompleteRevenueCount;
+  final int todayIncompleteProfitCount;
+
+  // Period Net Sales (Pre-Tax, sale-date attributed, null when incomplete)
+  final double? periodSales;
+  final double periodSalesVerifiedBasis;
+  final double? periodSalesProfit;
+  final double periodSalesProfitVerifiedBasis;
   final int periodSalesCount;
+  final int periodIncompleteRevenueCount;
+  final int periodIncompleteProfitCount;
+  final int periodReturnActivityCount;
+  final double periodReturnActivityCashRefunds;
   final double? salesTrendPercent;
 
   // Period Net Purchases (date-range filtered, Gross - Purchase Returns)
@@ -277,7 +360,7 @@ class DashboardViewData {
   // Recent Transactions (most recent Sales + Purchases)
   final List<DashboardTransaction> recentTransactions;
 
-  // Top-Selling Accessories (date-range filtered, reconciled profit)
+  // Top-Selling Accessories (date-range filtered, variant-aware net accounting)
   final List<TopSellingProductStat> topSellingProducts;
 
   // Accessories Analytics
@@ -297,12 +380,24 @@ class DashboardViewData {
     required this.preset,
     required this.activeRange,
     required this.rangeDescription,
+    required this.todaySalesAccounting,
+    required this.periodSalesAccounting,
     required this.todaySales,
+    required this.todaySalesVerifiedBasis,
     required this.todaySalesProfit,
+    required this.todaySalesProfitVerifiedBasis,
     required this.todaySalesCount,
+    required this.todayIncompleteRevenueCount,
+    required this.todayIncompleteProfitCount,
     required this.periodSales,
+    required this.periodSalesVerifiedBasis,
     required this.periodSalesProfit,
+    required this.periodSalesProfitVerifiedBasis,
     required this.periodSalesCount,
+    required this.periodIncompleteRevenueCount,
+    required this.periodIncompleteProfitCount,
+    required this.periodReturnActivityCount,
+    required this.periodReturnActivityCashRefunds,
     required this.salesTrendPercent,
     required this.periodNetPurchases,
     required this.periodGrossPurchases,
@@ -331,6 +426,14 @@ class DashboardViewData {
     required this.payableSuppliers,
     required this.notifications,
   });
+
+  bool get hasIncompletePeriodSales => !periodSalesAccounting.isRevenueComplete;
+  bool get hasIncompletePeriodProfit => !periodSalesAccounting.isProfitComplete;
+  bool get hasIncompleteTodaySales => !todaySalesAccounting.isRevenueComplete;
+  bool get hasIncompleteTodayProfit => !todaySalesAccounting.isProfitComplete;
+  bool get hasSalesAccountingWarnings =>
+      AccountingDisplayUtils.hasAnyIncompleteDimension(periodSalesAccounting) ||
+      AccountingDisplayUtils.hasAnyIncompleteDimension(todaySalesAccounting);
 }
 
 /// Currency & compact number formatting helpers for the Dashboard.
@@ -460,6 +563,7 @@ class DashboardAnalytics {
     required List<Product> lowStockProducts,
     required List<AccessoryCategory> managedCategories,
     required List<Sale> sales,
+    List<SaleReturn> saleReturns = const [],
     required List<Purchase> purchases,
     required List<PurchaseReturn> purchaseReturns,
     required List<Customer> udhaarCustomers,
@@ -479,40 +583,42 @@ class DashboardAnalytics {
     );
     final prevRange = _previousRange(preset, activeRange);
 
-    // 0. Today's Sales (always today, excludes returned sales)
+    // 0. Today's Net Sales & Gross Profit (Policy 1A/2A/3A via canonical engine)
     final todayRange =
         DateTimeRange(start: _startOfDay(now), end: _endOfDay(now));
-    double todaySales = 0.0;
-    double todaySalesProfit = 0.0;
-    int todaySalesCount = 0;
-    for (final s in sales) {
-      if (s.isReturned == 0 && _inRange(s.saleDate, todayRange)) {
-        todaySales += s.totalAmount;
-        todaySalesProfit += s.profit;
-        todaySalesCount++;
-      }
-    }
+    final todayAccounting = SalesAccountingUtils.computePeriodAccounting(
+      sales: sales,
+      saleReturns: saleReturns,
+      startDate: todayRange.start,
+      endDate: todayRange.end,
+    );
 
-    // 1. Period Sales (non-returned sales within selected date range)
-    final periodValidSales = sales
-        .where((s) => s.isReturned == 0 && _inRange(s.saleDate, activeRange))
-        .toList();
-    double periodSales = 0.0;
-    double periodSalesProfit = 0.0;
-    for (final s in periodValidSales) {
-      periodSales += s.totalAmount;
-      periodSalesProfit += s.profit;
-    }
+    // 1. Period Net Sales & Gross Profit (Policy 1A/2A/3A via canonical engine)
+    final periodAccounting = SalesAccountingUtils.computePeriodAccounting(
+      sales: sales,
+      saleReturns: saleReturns,
+      startDate: activeRange?.start,
+      endDate: activeRange?.end,
+    );
+
+    final activePeriodSaleResults = periodAccounting.saleResults
+        .where((r) => !r.isFullyReturned)
+        .toList(growable: false);
 
     double? salesTrend;
-    if (prevRange != null) {
-      double prevSales = 0.0;
-      for (final s in sales) {
-        if (s.isReturned == 0 && _inRange(s.saleDate, prevRange)) {
-          prevSales += s.totalAmount;
-        }
+    if (prevRange != null && periodAccounting.netPreTaxRevenue != null) {
+      final prevAccounting = SalesAccountingUtils.computePeriodAccounting(
+        sales: sales,
+        saleReturns: saleReturns,
+        startDate: prevRange.start,
+        endDate: prevRange.end,
+      );
+      if (prevAccounting.netPreTaxRevenue != null) {
+        salesTrend = _trendPercent(
+          periodAccounting.netPreTaxRevenue!,
+          prevAccounting.netPreTaxRevenue!,
+        );
       }
-      salesTrend = _trendPercent(periodSales, prevSales);
     }
 
     // 2. Net Purchases (Gross Purchases minus Purchase Returns in range)
@@ -582,17 +688,22 @@ class DashboardAnalytics {
     final double inventoryEstimatedMargin =
         inventoryRetailValue - inventoryCostValue;
 
-    // 4. Chart Buckets
+    // 4. Chart Buckets (canonical net pre-tax sales attributed by original saleDate)
     final chartBuckets = _buildChartBuckets(
       preset: preset,
       activeRange: activeRange,
-      validSales: periodValidSales,
+      activeSaleResults: activePeriodSaleResults,
       periodPurchases: periodPurchasesList,
       periodPurchaseReturns: periodReturnsList,
       now: now,
     );
 
-    // 5. Recent Transactions
+    // 5. Recent Transactions (with partial-return awareness via canonical engine)
+    final returnsBySaleId = <int, List<SaleReturn>>{};
+    for (final ret in saleReturns) {
+      returnsBySaleId.putIfAbsent(ret.saleId, () => []).add(ret);
+    }
+
     final Map<int, double> returnedByPurchaseId = {};
     for (final ret in purchaseReturns) {
       if (ret.purchaseId != null) {
@@ -606,7 +717,26 @@ class DashboardAnalytics {
       final inv = (s.invoiceNo != null && s.invoiceNo!.trim().isNotEmpty)
           ? s.invoiceNo!.trim()
           : (s.id != null ? 'INV-${s.id.toString().padLeft(5, '0')}' : 'INV');
-      final isRet = s.isReturned == 1;
+      final matchedReturns = s.id != null
+          ? (returnsBySaleId[s.id!] ?? const <SaleReturn>[])
+          : const <SaleReturn>[];
+      final acc = SalesAccountingUtils.computeSaleAccounting(
+        sale: s,
+        saleReturns: matchedReturns,
+      );
+
+      final String saleStatus;
+      if (acc.isFullyReturned) {
+        saleStatus = 'Returned';
+      } else if (acc.isPartiallyReturned) {
+        saleStatus = 'Partial Return';
+      } else {
+        saleStatus = AccountingDisplayUtils.formatPaymentStatus(
+          acc.effectivePaymentStatus,
+          useShortPartial: true,
+        );
+      }
+
       combined.add(
         DashboardTransaction(
           type: DashboardTransactionType.sale,
@@ -617,11 +747,17 @@ class DashboardAnalytics {
               : 'Walk-in Customer',
           timestamp: s.saleDate,
           paymentMethod: s.paymentMethod,
-          statusLabel: isRet ? 'Returned' : s.paymentStatus,
-          amount: s.totalAmount,
-          profit: s.profit,
-          isReturnedSale: isRet,
+          statusLabel: saleStatus,
+          amount: acc.netInvoiceSales ?? acc.originalGrossAmount,
+          netAmount: acc.netInvoiceSales,
+          profit: acc.grossProfit,
+          returnedAmount: acc.totalKnownEconomicReversal,
+          isReturnedSale: acc.isFullyReturned,
+          isPartiallyReturnedSale: acc.isPartiallyReturned,
+          isAmountIncomplete: !acc.isFullyReturned && !acc.isRevenueComplete,
+          isProfitIncomplete: !acc.isFullyReturned && !acc.isProfitComplete,
           sale: s,
+          saleAccounting: acc,
         ),
       );
     }
@@ -675,9 +811,14 @@ class DashboardAnalytics {
     combined.sort((a, b) => b.timestamp.compareTo(a.timestamp));
     final recentTransactions = combined.take(15).toList();
 
-    // 6. Top-Selling Accessories & Brand Performance
-    final topSellingProducts =
-        _computeTopSellingProducts(periodValidSales, products);
+    // 6. Top-Selling Accessories (variant-aware) & Brand Performance via canonical engine
+    final itemNetStats = SalesAccountingUtils.computeItemNetStats(
+      sales: sales,
+      saleReturns: saleReturns,
+      startDate: activeRange?.start,
+      endDate: activeRange?.end,
+    );
+    final topSellingProducts = _mapTopSellingProducts(itemNetStats, products);
     final brandPerformance = _computeBrandPerformance(
       products,
       topSellingProducts,
@@ -711,12 +852,33 @@ class DashboardAnalytics {
       preset: preset,
       activeRange: activeRange,
       rangeDescription: _describeRange(preset, activeRange),
-      todaySales: todaySales,
-      todaySalesProfit: todaySalesProfit,
-      todaySalesCount: todaySalesCount,
-      periodSales: periodSales,
-      periodSalesProfit: periodSalesProfit,
-      periodSalesCount: periodValidSales.length,
+      todaySalesAccounting: todayAccounting,
+      periodSalesAccounting: periodAccounting,
+      todaySales: todayAccounting.netPreTaxRevenue,
+      todaySalesVerifiedBasis: todayAccounting.verifiedBasisNetPreTaxRevenue,
+      todaySalesProfit: todayAccounting.grossProfit,
+      todaySalesProfitVerifiedBasis: todayAccounting.verifiedBasisGrossProfit,
+      todaySalesCount: todayAccounting.activeSalesCount,
+      todayIncompleteRevenueCount:
+          AccountingDisplayUtils.countIncompleteRevenueSales(todayAccounting),
+      todayIncompleteProfitCount:
+          AccountingDisplayUtils.countIncompleteGrossProfitSales(
+            todayAccounting,
+          ),
+      periodSales: periodAccounting.netPreTaxRevenue,
+      periodSalesVerifiedBasis: periodAccounting.verifiedBasisNetPreTaxRevenue,
+      periodSalesProfit: periodAccounting.grossProfit,
+      periodSalesProfitVerifiedBasis: periodAccounting.verifiedBasisGrossProfit,
+      periodSalesCount: periodAccounting.activeSalesCount,
+      periodIncompleteRevenueCount:
+          AccountingDisplayUtils.countIncompleteRevenueSales(periodAccounting),
+      periodIncompleteProfitCount:
+          AccountingDisplayUtils.countIncompleteGrossProfitSales(
+            periodAccounting,
+          ),
+      periodReturnActivityCount: periodAccounting.periodReturnActivityCount,
+      periodReturnActivityCashRefunds:
+          periodAccounting.periodReturnActivityCashRefunds,
       salesTrendPercent: salesTrend,
       periodNetPurchases: periodNetPurchases,
       periodGrossPurchases: periodGrossPurchases,
@@ -854,17 +1016,38 @@ class DashboardAnalytics {
     }
 
     for (final stat in topProducts) {
-      String? brand;
-      if (stat.productId != null) {
+      String? brand = stat.brand;
+      if ((brand == null || brand.isEmpty) && stat.productId != null) {
         brand = brandByProductId[stat.productId!];
       }
       brand ??= brandByProductName[stat.productName.trim().toLowerCase()];
       if (brand == null || brand.isEmpty) continue;
 
       final agg = map.putIfAbsent(brand, () => _MutableBrandAgg(brand!));
-      agg.unitsSold += stat.unitsSold;
-      agg.revenue += stat.revenue;
-      agg.profit += stat.profit;
+      if (stat.isQuantityComplete && stat.unitsSold != null) {
+        agg.verifiedUnitsSold += stat.unitsSold!;
+      } else {
+        agg.quantityComplete = false;
+        agg.verifiedUnitsSold += stat.verifiedBasisUnitsSold;
+      }
+
+      if (stat.isRevenueComplete && stat.revenue != null) {
+        agg.verifiedRevenue += stat.revenue!;
+      } else {
+        agg.revenueComplete = false;
+        agg.verifiedRevenue += stat.verifiedBasisRevenue;
+      }
+
+      if (stat.isProfitComplete && stat.profit != null) {
+        agg.verifiedProfit += stat.profit!;
+      } else {
+        agg.profitComplete = false;
+        agg.verifiedProfit += stat.verifiedBasisProfit;
+      }
+
+      if (stat.hasIncompleteAccounting) {
+        agg.incompleteItemCount++;
+      }
     }
 
     final result = map.values
@@ -874,15 +1057,24 @@ class DashboardAnalytics {
             productCount: a.productCount,
             totalStockUnits: a.totalStockUnits,
             stockValue: a.stockValue,
-            unitsSold: a.unitsSold,
-            revenue: a.revenue,
-            profit: a.profit,
+            unitsSold: a.quantityComplete ? a.verifiedUnitsSold : null,
+            verifiedBasisUnitsSold: a.verifiedUnitsSold,
+            revenue: a.revenueComplete ? a.verifiedRevenue : null,
+            verifiedBasisRevenue: a.verifiedRevenue,
+            profit: a.profitComplete ? a.verifiedProfit : null,
+            verifiedBasisProfit: a.verifiedProfit,
+            isQuantityComplete: a.quantityComplete,
+            isRevenueComplete: a.revenueComplete,
+            isProfitComplete: a.profitComplete,
+            incompleteItemCount: a.incompleteItemCount,
           ),
         )
         .toList();
 
     result.sort((a, b) {
-      final revCmp = b.revenue.compareTo(a.revenue);
+      final aRev = a.revenue ?? a.verifiedBasisRevenue;
+      final bRev = b.revenue ?? b.verifiedBasisRevenue;
+      final revCmp = bRev.compareTo(aRev);
       if (revCmp != 0) return revCmp;
       final stockCmp = b.stockValue.compareTo(a.stockValue);
       if (stockCmp != 0) return stockCmp;
@@ -891,10 +1083,10 @@ class DashboardAnalytics {
     return result;
   }
 
-  /// Aggregates top-selling accessories with proportional discount allocation
-  /// and exact profit reconciliation against `sale.profit`.
-  static List<TopSellingProductStat> _computeTopSellingProducts(
-    List<Sale> validSales,
+  /// Maps canonical variant-aware [ItemNetAccountingStat] rows into
+  /// [TopSellingProductStat] entries without re-implementing accounting math.
+  static List<TopSellingProductStat> _mapTopSellingProducts(
+    List<ItemNetAccountingStat> itemStats,
     List<Product> products,
   ) {
     final Map<int, String> brandById = {};
@@ -906,85 +1098,56 @@ class DashboardAnalytics {
       brandByName[p.name.trim().toLowerCase()] = b;
     }
 
-    final Map<String, _MutableProductAgg> aggMap = {};
+    final results = <TopSellingProductStat>[];
+    for (final stat in itemStats) {
+      final bool isNetZeroComplete =
+          stat.isQuantityComplete &&
+          (stat.netQuantity ?? 0) <= 0 &&
+          stat.isRevenueComplete &&
+          (stat.netPreTaxRevenue ?? 0.0) <= SalesAccountingUtils.epsilon;
+      if (isNetZeroComplete) continue;
 
-    for (final sale in validSales) {
-      final items = sale.cartItems;
-      if (items.isNotEmpty) {
-        final double cartSubtotal =
-            items.fold<double>(0.0, (sum, it) => sum + it.subtotal);
-        final double rawItemsProfit =
-            items.fold<double>(0.0, (sum, it) => sum + it.profit);
-        final double profitAdjustment = sale.profit - rawItemsProfit;
+      final brand =
+          (stat.productId != null ? brandById[stat.productId!] : null) ??
+          brandByName[stat.productName.trim().toLowerCase()];
 
-        for (final item in items) {
-          final double weight = cartSubtotal > 0
-              ? (item.subtotal / cartSubtotal)
-              : (1.0 / items.length);
-          final double allocatedDiscount = sale.discount * weight;
-          final double itemNetRevenue = item.subtotal - allocatedDiscount;
-          final double itemReconciledProfit =
-              item.profit + (profitAdjustment * weight);
-
-          final String key = item.productId > 0
-              ? 'id_${item.productId}'
-              : 'name_${item.productName.trim().toLowerCase()}';
-          final existing = aggMap.putIfAbsent(
-            key,
-            () => _MutableProductAgg(
-              key: key,
-              productId: item.productId > 0 ? item.productId : null,
-              productName: item.productName.trim().isNotEmpty
-                  ? item.productName.trim()
-                  : 'Unnamed Accessory',
-            ),
-          );
-          existing.unitsSold += item.quantity;
-          existing.revenue += itemNetRevenue;
-          existing.profit += itemReconciledProfit;
-        }
-      } else {
-        final String key = sale.productId > 0
-            ? 'id_${sale.productId}'
-            : 'name_${sale.productName.trim().toLowerCase()}';
-        final existing = aggMap.putIfAbsent(
-          key,
-          () => _MutableProductAgg(
-            key: key,
-            productId: sale.productId > 0 ? sale.productId : null,
-            productName: sale.productName.trim().isNotEmpty
-                ? sale.productName.trim()
-                : 'General Accessory',
-          ),
-        );
-        existing.unitsSold += sale.quantity;
-        existing.revenue += sale.totalAmount;
-        existing.profit += sale.profit;
-      }
+      results.add(
+        TopSellingProductStat(
+          key: stat.itemKey,
+          productId: stat.productId,
+          variantId: stat.variantId,
+          productName: stat.productName,
+          variantLabel: stat.variantLabel,
+          brand: brand,
+          unitsSold: stat.netQuantity,
+          verifiedBasisUnitsSold: stat.verifiedBasisNetQuantity,
+          revenue: stat.netPreTaxRevenue,
+          verifiedBasisRevenue: stat.verifiedBasisNetPreTaxRevenue,
+          profit: stat.netProfit,
+          verifiedBasisProfit: stat.verifiedBasisNetProfit,
+          isQuantityComplete: stat.isQuantityComplete,
+          isRevenueComplete: stat.isRevenueComplete,
+          isProfitComplete: stat.isProfitComplete,
+        ),
+      );
     }
 
-    final results = aggMap.values.map((a) {
-      final brand = (a.productId != null ? brandById[a.productId!] : null) ??
-          brandByName[a.productName.trim().toLowerCase()];
-      return TopSellingProductStat(
-        key: a.key,
-        productId: a.productId,
-        productName: a.productName,
-        brand: brand,
-        unitsSold: a.unitsSold,
-        revenue: a.revenue,
-        profit: a.profit,
-      );
-    }).toList();
-
-    results.sort((a, b) => b.revenue.compareTo(a.revenue));
+    results.sort((a, b) {
+      final aRev = a.revenue ?? a.verifiedBasisRevenue;
+      final bRev = b.revenue ?? b.verifiedBasisRevenue;
+      final revCmp = bRev.compareTo(aRev);
+      if (revCmp != 0) return revCmp;
+      final aUnits = a.unitsSold ?? a.verifiedBasisUnitsSold;
+      final bUnits = b.unitsSold ?? b.verifiedBasisUnitsSold;
+      return bUnits.compareTo(aUnits);
+    });
     return results;
   }
 
   static List<DashboardChartBucket> _buildChartBuckets({
     required DashboardDatePreset preset,
     required DateTimeRange? activeRange,
-    required List<Sale> validSales,
+    required List<SaleAccountingResult> activeSaleResults,
     required List<Purchase> periodPurchases,
     required List<PurchaseReturn> periodPurchaseReturns,
     required DateTime now,
@@ -1005,7 +1168,7 @@ class DashboardAnalytics {
                 '${DashboardFormatters.dayMonth(dayStart)} (${labels[i]})',
             start: bStart,
             end: bEnd,
-            sales: validSales,
+            saleResults: activeSaleResults,
             purchases: periodPurchases,
             returns: periodPurchaseReturns,
           ),
@@ -1016,9 +1179,9 @@ class DashboardAnalytics {
 
     if (preset == DashboardDatePreset.allTime || activeRange == null) {
       DateTime? earliest;
-      for (final s in validSales) {
-        if (earliest == null || s.saleDate.isBefore(earliest)) {
-          earliest = s.saleDate;
+      for (final s in activeSaleResults) {
+        if (earliest == null || s.sale.saleDate.isBefore(earliest)) {
+          earliest = s.sale.saleDate;
         }
       }
       for (final p in periodPurchases) {
@@ -1050,7 +1213,7 @@ class DashboardAnalytics {
             tooltipTitle: DateFormat('MMMM yyyy').format(mStart),
             start: mStart,
             end: mEnd,
-            sales: validSales,
+            saleResults: activeSaleResults,
             purchases: periodPurchases,
             returns: periodPurchaseReturns,
           ),
@@ -1075,7 +1238,7 @@ class DashboardAnalytics {
             tooltipTitle: DashboardFormatters.shortDate(day),
             start: day,
             end: _endOfDay(day),
-            sales: validSales,
+            saleResults: activeSaleResults,
             purchases: periodPurchases,
             returns: periodPurchaseReturns,
           ),
@@ -1103,7 +1266,7 @@ class DashboardAnalytics {
             tooltipTitle: tooltip,
             start: cursor,
             end: _endOfDay(bucketEndDay),
-            sales: validSales,
+            saleResults: activeSaleResults,
             purchases: periodPurchases,
             returns: periodPurchaseReturns,
           ),
@@ -1129,7 +1292,7 @@ class DashboardAnalytics {
           tooltipTitle: DateFormat('MMMM yyyy').format(cursor),
           start: mStart,
           end: mEnd,
-          sales: validSales,
+          saleResults: activeSaleResults,
           purchases: periodPurchases,
           returns: periodPurchaseReturns,
         ),
@@ -1144,16 +1307,24 @@ class DashboardAnalytics {
     required String tooltipTitle,
     required DateTime start,
     required DateTime end,
-    required List<Sale> sales,
+    required List<SaleAccountingResult> saleResults,
     required List<Purchase> purchases,
     required List<PurchaseReturn> returns,
   }) {
-    double salesTotal = 0.0;
+    double verifiedSalesTotal = 0.0;
+    bool salesComplete = true;
+    int incompleteSalesCount = 0;
     int salesCount = 0;
-    for (final s in sales) {
-      if (!s.saleDate.isBefore(start) && !s.saleDate.isAfter(end)) {
-        salesTotal += s.totalAmount;
+    for (final res in saleResults) {
+      final saleDate = res.sale.saleDate;
+      if (!saleDate.isBefore(start) && !saleDate.isAfter(end)) {
         salesCount++;
+        if (res.isRevenueComplete && res.netPreTaxRevenue != null) {
+          verifiedSalesTotal += res.netPreTaxRevenue!;
+        } else {
+          salesComplete = false;
+          incompleteSalesCount++;
+        }
       }
     }
 
@@ -1176,7 +1347,10 @@ class DashboardAnalytics {
     return DashboardChartBucket(
       label: label,
       tooltipTitle: tooltipTitle,
-      salesTotal: salesTotal,
+      salesTotal: salesComplete ? verifiedSalesTotal : null,
+      verifiedBasisSalesTotal: verifiedSalesTotal,
+      isSalesComplete: salesComplete,
+      incompleteSalesCount: incompleteSalesCount,
       netPurchasesTotal: grossPurchases - returnsTotal,
       grossPurchasesTotal: grossPurchases,
       purchaseReturnsTotal: returnsTotal,
@@ -1397,29 +1571,18 @@ class DashboardAnalytics {
   }
 }
 
-class _MutableProductAgg {
-  final String key;
-  final int? productId;
-  final String productName;
-  int unitsSold = 0;
-  double revenue = 0.0;
-  double profit = 0.0;
-
-  _MutableProductAgg({
-    required this.key,
-    this.productId,
-    required this.productName,
-  });
-}
-
 class _MutableBrandAgg {
   final String brand;
   int productCount = 0;
   int totalStockUnits = 0;
   double stockValue = 0.0;
-  int unitsSold = 0;
-  double revenue = 0.0;
-  double profit = 0.0;
+  int verifiedUnitsSold = 0;
+  double verifiedRevenue = 0.0;
+  double verifiedProfit = 0.0;
+  bool quantityComplete = true;
+  bool revenueComplete = true;
+  bool profitComplete = true;
+  int incompleteItemCount = 0;
 
   _MutableBrandAgg(this.brand);
 }

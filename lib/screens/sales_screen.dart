@@ -1,14 +1,19 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../core/theme/app_theme.dart';
+import '../database/customer_repository.dart';
 import '../database/sale_repository.dart';
 import '../models/cart_item_model.dart';
+import '../models/customer_model.dart';
 import '../models/dashboard_models.dart';
 import '../models/sale_model.dart';
 import '../models/sale_return_model.dart';
 import '../services/invoice_service.dart';
+import '../utils/accounting_display_utils.dart';
 import '../utils/constants.dart';
+import '../utils/sales_accounting_utils.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/dashboard/common/custom_date_range_dialog.dart';
 import '../widgets/responsive_scaffold.dart';
@@ -16,7 +21,14 @@ import '../widgets/responsive_scaffold.dart';
 enum _InvoiceRowAction { view, print, pdf, recordPayment, processReturn }
 
 class SalesScreen extends StatefulWidget {
-  const SalesScreen({super.key});
+  final SaleRepository? saleRepository;
+  final CustomerRepository? customerRepository;
+
+  const SalesScreen({
+    super.key,
+    this.saleRepository,
+    this.customerRepository,
+  });
 
   @override
   State<SalesScreen> createState() => _SalesScreenState();
@@ -30,7 +42,10 @@ class _SalesScreenState extends State<SalesScreen>
   @override
   void onShellTabRefreshed() => _loadData(showFullLoader: false);
 
-  final SaleRepository _saleRepo = SaleRepository();
+  late final SaleRepository _saleRepo =
+      widget.saleRepository ?? SaleRepository();
+  late final CustomerRepository _customerRepo =
+      widget.customerRepository ?? CustomerRepository();
   final InvoiceService _invoiceService = InvoiceService();
   final TextEditingController _searchController = TextEditingController();
 
@@ -44,8 +59,15 @@ class _SalesScreenState extends State<SalesScreen>
   List<Sale> _filteredSales = [];
   List<SaleReturn> _returns = [];
   Map<int, List<SaleReturn>> _returnsBySaleId = {};
+  Map<int, SaleAccountingResult> _saleAccountingById = {};
+  PeriodSalesAccountingResult _periodAccounting =
+      SalesAccountingUtils.computePeriodAccounting(
+        sales: const [],
+        saleReturns: const [],
+      );
 
   bool _isLoading = true;
+  bool _isOpeningDialog = false;
 
   // Filters
   String _selectedDateFilter = 'all'; // today, week, month, all, custom
@@ -56,14 +78,6 @@ class _SalesScreenState extends State<SalesScreen>
       'All Methods'; // All Methods, Cash, Bank Transfer, Card
   bool _returnsOnly = false;
   String _searchQuery = '';
-
-  // Date-scoped KPI Aggregates (following existing sales & returns logic)
-  double _totalSalesAmount = 0;
-  double _totalProfit = 0;
-  int _totalItemsSold = 0;
-  int _activeInvoicesCount = 0;
-  int _periodReturnsCount = 0;
-  double _totalRefundedAmount = 0;
 
   @override
   void initState() {
@@ -115,9 +129,21 @@ class _SalesScreenState extends State<SalesScreen>
         returnsMap.putIfAbsent(r.saleId, () => []).add(r);
       }
 
+      final allTimeAccounting = SalesAccountingUtils.computePeriodAccounting(
+        sales: sales,
+        saleReturns: returns,
+      );
+      final accountingMap = <int, SaleAccountingResult>{};
+      for (final res in allTimeAccounting.saleResults) {
+        if (res.sale.id != null) {
+          accountingMap[res.sale.id!] = res;
+        }
+      }
+
       _sales = sales;
       _returns = returns;
       _returnsBySaleId = returnsMap;
+      _saleAccountingById = accountingMap;
       _isLoading = false;
 
       _applyFilters();
@@ -133,62 +159,86 @@ class _SalesScreenState extends State<SalesScreen>
   // Date Range, Status, Method & Formatting Helpers
   // ---------------------------------------------------------------------------
 
-  bool _matchesSelectedDateRange(DateTime date, DateTime now) {
+  DateTimeRange? _resolveSelectedDateRange(DateTime now) {
+    final todayStart = DateTime(now.year, now.month, now.day);
+    final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59, 999);
     if (_selectedDateFilter == 'today') {
-      return date.year == now.year &&
-          date.month == now.month &&
-          date.day == now.day;
+      return DateTimeRange(start: todayStart, end: todayEnd);
     }
     if (_selectedDateFilter == 'week') {
-      final todayStart = DateTime(now.year, now.month, now.day);
-      final sevenDaysAgo = todayStart.subtract(const Duration(days: 6));
-      return !date.isBefore(sevenDaysAgo);
+      return DateTimeRange(
+        start: todayStart.subtract(const Duration(days: 6)),
+        end: todayEnd,
+      );
     }
     if (_selectedDateFilter == 'month') {
-      return date.year == now.year && date.month == now.month;
+      return DateTimeRange(
+        start: DateTime(now.year, now.month, 1),
+        end: todayEnd,
+      );
     }
     if (_selectedDateFilter == 'custom' && _customDateRange != null) {
-      final rangeStart = DateTime(
-        _customDateRange!.start.year,
-        _customDateRange!.start.month,
-        _customDateRange!.start.day,
+      return DateTimeRange(
+        start: DateTime(
+          _customDateRange!.start.year,
+          _customDateRange!.start.month,
+          _customDateRange!.start.day,
+        ),
+        end: DateTime(
+          _customDateRange!.end.year,
+          _customDateRange!.end.month,
+          _customDateRange!.end.day,
+          23,
+          59,
+          59,
+          999,
+        ),
       );
-      final rangeEndExclusive = DateTime(
-        _customDateRange!.end.year,
-        _customDateRange!.end.month,
-        _customDateRange!.end.day,
-      ).add(const Duration(days: 1));
-      return !date.isBefore(rangeStart) && date.isBefore(rangeEndExclusive);
     }
-    return true;
+    return null;
   }
 
-  double _refundedForSale(Sale sale) {
-    if (sale.id == null) return 0.0;
-    final list = _returnsBySaleId[sale.id!] ?? const <SaleReturn>[];
-    return list.fold<double>(0.0, (sum, r) => sum + r.totalRefund);
+  bool _matchesSelectedDateRange(DateTime date, DateTimeRange? range) {
+    if (range == null) return true;
+    return !date.isBefore(range.start) && !date.isAfter(range.end);
+  }
+
+  SaleAccountingResult _accountingForSale(Sale sale) {
+    if (sale.id != null) {
+      final cached = _saleAccountingById[sale.id!];
+      if (cached != null) return cached;
+    }
+    final matched = sale.id != null
+        ? (_returnsBySaleId[sale.id!] ?? const <SaleReturn>[])
+        : const <SaleReturn>[];
+    return SalesAccountingUtils.computeSaleAccounting(
+      sale: sale,
+      saleReturns: matched,
+    );
   }
 
   bool _hasAnyReturn(Sale sale) {
-    if (sale.isReturned == 1) return true;
-    if (sale.id == null) return false;
-    return (_returnsBySaleId[sale.id!] ?? const <SaleReturn>[]).isNotEmpty;
-  }
-
-  bool _isPartialRefund(Sale sale) {
-    if (!_hasAnyReturn(sale)) return false;
-    if (sale.isReturned == 0) return true;
-    final refunded = _refundedForSale(sale);
-    return refunded > 0 && refunded < (sale.totalAmount - 0.01);
+    final acc = _accountingForSale(sale);
+    return acc.isFullyReturned || acc.isPartiallyReturned;
   }
 
   String _paymentStatusForSale(Sale sale) {
-    if (_hasAnyReturn(sale)) {
-      return _isPartialRefund(sale) ? 'Partial Return' : 'Returned';
+    final acc = _accountingForSale(sale);
+    if (acc.isFullyReturned) return 'Returned';
+    return AccountingDisplayUtils.formatPaymentStatus(
+      acc.effectivePaymentStatus,
+      useShortPartial: false,
+    );
+  }
+
+  bool _canRecordPaymentForSale(Sale sale, SaleAccountingResult acc) {
+    if (sale.id == null || acc.isFullyReturned) return false;
+    if (!acc.isDuePaymentComplete) {
+      // Allow opening dialog so the user sees the explicit legacy-return block
+      // message rather than silently failing or hiding an invoice with raw due.
+      return sale.dueAmount > 0.009;
     }
-    if (sale.dueAmount <= 0) return 'Paid';
-    if (sale.paidAmount > 0) return 'Partially Paid';
-    return 'Unpaid';
+    return (acc.remainingAttributableDue ?? 0.0) > 0.009;
   }
 
   String _formatPaymentMethod(String rawMethod) {
@@ -280,43 +330,33 @@ class _SalesScreenState extends State<SalesScreen>
 
   void _applyFilters() {
     final now = DateTime.now();
+    final activeRange = _resolveSelectedDateRange(now);
     final q = _searchQuery.trim().toLowerCase();
     final qDigits = q.replaceAll(RegExp(r'\D'), '');
 
-    // Compute KPI summaries scoped to the currently selected date range,
-    // preserving existing non-returned sales and returns calculation logic.
-    double totalAmount = 0;
-    double totalProfit = 0;
-    int totalItems = 0;
-    int activeCount = 0;
-
-    for (final sale in _sales) {
-      if (!_matchesSelectedDateRange(sale.saleDate, now)) continue;
-      if (sale.isReturned == 0) {
-        totalAmount += sale.totalAmount;
-        totalProfit += sale.profit;
-        totalItems += sale.quantity;
-        activeCount++;
-      }
-    }
-
-    int returnsCount = 0;
-    double totalRefunds = 0;
-    for (final ret in _returns) {
-      if (!_matchesSelectedDateRange(ret.returnDate, now)) continue;
-      returnsCount++;
-      totalRefunds += ret.totalRefund;
-    }
+    // Canonical period accounting (Policy 1A sale-date netting, Policy 2A
+    // strict independent completeness, Policy 3A pre-tax revenue & profit).
+    final periodAccounting = SalesAccountingUtils.computePeriodAccounting(
+      sales: _sales,
+      saleReturns: _returns,
+      startDate: activeRange?.start,
+      endDate: activeRange?.end,
+    );
 
     final filtered = _sales.where((sale) {
+      final acc = _accountingForSale(sale);
+
       // 1. Date range filter (for returned invoices when Returns filter is active,
       // match either the sale date or its return date so the count stays aligned)
-      final bool matchesDate = _matchesSelectedDateRange(sale.saleDate, now);
+      final bool matchesDate = _matchesSelectedDateRange(
+        sale.saleDate,
+        activeRange,
+      );
       bool matchesReturnDate = false;
       if (_returnsOnly && _hasAnyReturn(sale) && sale.id != null) {
         final saleReturns = _returnsBySaleId[sale.id!] ?? const <SaleReturn>[];
         matchesReturnDate = saleReturns.any(
-          (r) => _matchesSelectedDateRange(r.returnDate, now),
+          (r) => _matchesSelectedDateRange(r.returnDate, activeRange),
         );
       }
       if (!matchesDate && !matchesReturnDate) {
@@ -328,9 +368,10 @@ class _SalesScreenState extends State<SalesScreen>
         return false;
       }
 
-      // 3. Payment status filter
+      // 3. Payment status filter (uses canonical effectivePaymentStatus so
+      // partially returned invoices remain accurately filterable)
       if (_selectedPaymentStatus != 'All Statuses') {
-        if (sale.isReturned == 1) return false;
+        if (acc.isFullyReturned) return false;
         final status = _paymentStatusForSale(sale);
         if (status != _selectedPaymentStatus) return false;
       }
@@ -376,12 +417,7 @@ class _SalesScreenState extends State<SalesScreen>
     }).toList();
 
     setState(() {
-      _totalSalesAmount = totalAmount;
-      _totalProfit = totalProfit;
-      _totalItemsSold = totalItems;
-      _activeInvoicesCount = activeCount;
-      _periodReturnsCount = returnsCount;
-      _totalRefundedAmount = totalRefunds;
+      _periodAccounting = periodAccounting;
       _filteredSales = filtered;
     });
   }
@@ -415,357 +451,113 @@ class _SalesScreenState extends State<SalesScreen>
   }
 
   Future<void> _openRecordPaymentDialog(Sale sale) async {
-    if (sale.id == null || sale.isReturned == 1 || sale.dueAmount <= 0) return;
+    if (_isOpeningDialog || sale.id == null || sale.isReturned == 1) return;
+    _isOpeningDialog = true;
 
-    final invoiceNum = InvoiceService.getInvoiceNumber(sale);
-    final amountCtrl = TextEditingController(
-      text: sale.dueAmount == sale.dueAmount.roundToDouble()
-          ? sale.dueAmount.toStringAsFixed(0)
-          : sale.dueAmount.toStringAsFixed(2),
-    );
-    final notesCtrl = TextEditingController();
-    String selectedMethod = 'Cash';
-    String? amountError;
-    bool isSaving = false;
+    SaleReturnSummary summary;
+    Customer? customer;
+    try {
+      final futures = <Future<dynamic>>[
+        _saleRepo.getSaleReturnSummary(sale.id!),
+        if (sale.customerId != null)
+          _customerRepo.getCustomerById(sale.customerId!),
+      ];
+      final results = await Future.wait<dynamic>(futures);
+      summary = results[0] as SaleReturnSummary;
+      if (sale.customerId != null) {
+        customer = results[1] as Customer?;
+      }
+    } catch (e) {
+      _isOpeningDialog = false;
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Unable to load invoice payment details: $e'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+      return;
+    }
 
-    await showDialog<void>(
+    _isOpeningDialog = false;
+    if (!mounted) return;
+
+    if (summary.isFullyReturned) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Cannot record payment against a returned invoice.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      await _loadData(showFullLoader: false);
+      return;
+    }
+
+    final double effectiveRemainingDue = sale.customerId == null
+        ? math.max(0.0, sale.dueAmount - summary.priorBalanceDeducted)
+        : summary.remainingAttributableDue;
+
+    if (!summary.hasUnknownLegacyBalanceDeduction &&
+        effectiveRemainingDue <= 0.009) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'This invoice has no remaining attributable due to collect.',
+          ),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      await _loadData(showFullLoader: false);
+      return;
+    }
+
+    final double? recordedAmount = await showDialog<double>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogCtx) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            final parsedAmount = double.tryParse(amountCtrl.text.trim()) ?? 0.0;
-            final double remainingAfter = (sale.dueAmount - parsedAmount).clamp(
-              0.0,
-              sale.dueAmount,
-            );
-
-            Future<void> submit() async {
-              if (isSaving) return;
-              final parsed = double.tryParse(amountCtrl.text.trim());
-              if (parsed == null || parsed <= 0) {
-                setDialogState(
-                  () => amountError = 'Enter a payment amount greater than 0.',
-                );
-                return;
-              }
-              if (parsed > sale.dueAmount + 0.009) {
-                setDialogState(
-                  () => amountError =
-                      'Amount cannot exceed due balance (${DashboardFormatters.currency(sale.dueAmount, showDecimals: true)}).',
-                );
-                return;
-              }
-
-              setDialogState(() {
-                isSaving = true;
-                amountError = null;
-              });
-
-              try {
-                await _saleRepo.recordInvoicePayment(
-                  sale: sale,
-                  amount: parsed,
-                  paymentMethod: selectedMethod,
-                  notes: notesCtrl.text.trim().isNotEmpty
-                      ? notesCtrl.text.trim()
-                      : null,
-                );
-                if (!dialogCtx.mounted) return;
-                Navigator.of(dialogCtx).pop();
-                await _loadData();
-                if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      'Payment of ${DashboardFormatters.currency(parsed, showDecimals: true)} recorded for $invoiceNum.',
-                    ),
-                    backgroundColor: AppColors.success,
-                  ),
-                );
-              } catch (e) {
-                if (dialogCtx.mounted) {
-                  setDialogState(() {
-                    isSaving = false;
-                    amountError = 'Failed to record payment: $e';
-                  });
-                }
-              }
-            }
-
-            const methods = <({String value, String label})>[
-              (value: 'Cash', label: 'Cash'),
-              (value: 'Bank', label: 'Bank Transfer'),
-              (value: 'Card', label: 'Card'),
-            ];
-
-            return AlertDialog(
-              backgroundColor: AppColors.surface,
-              surfaceTintColor: Colors.transparent,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                side: const BorderSide(color: AppColors.cardBorder),
-              ),
-              title: const Row(
-                children: [
-                  Icon(
-                    Icons.payments_outlined,
-                    color: AppColors.primary,
-                    size: 20,
-                  ),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Record Payment',
-                      style: AppTheme.cardTitleStyle,
-                    ),
-                  ),
-                ],
-              ),
-              content: SizedBox(
-                width: _responsiveDialogWidth(420),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(11),
-                        decoration: AppTheme.subtlePanelDecoration(),
-                        child: Column(
-                          children: [
-                            _detailAmountRow('Invoice', invoiceNum),
-                            _detailAmountRow(
-                              'Customer',
-                              sale.customerName?.isNotEmpty == true
-                                  ? sale.customerName!
-                                  : 'Walk-in Customer',
-                            ),
-                            _detailAmountRow(
-                              'Invoice Total',
-                              DashboardFormatters.currency(
-                                sale.totalAmount,
-                                showDecimals: true,
-                              ),
-                            ),
-                            _detailAmountRow(
-                              'Paid So Far',
-                              DashboardFormatters.currency(
-                                sale.paidAmount,
-                                showDecimals: true,
-                              ),
-                              valueColor: AppColors.success,
-                            ),
-                            _detailAmountRow(
-                              'Remaining Due',
-                              DashboardFormatters.currency(
-                                sale.dueAmount,
-                                showDecimals: true,
-                              ),
-                              valueColor: AppColors.danger,
-                              isBold: true,
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      TextField(
-                        controller: amountCtrl,
-                        autofocus: true,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        inputFormatters: _decimalInputFormatters,
-                        onChanged: (_) => setDialogState(() {
-                          amountError = null;
-                        }),
-                        onSubmitted: (_) => submit(),
-                        style: const TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        decoration: InputDecoration(
-                          labelText: 'Payment Amount (${AppStrings.currency}) *',
-                          prefixText: '${AppStrings.currency} ',
-                          errorText: amountError,
-                          isDense: true,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Payment Method',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          for (int i = 0; i < methods.length; i++)
-                            Expanded(
-                              child: Padding(
-                                padding: EdgeInsets.only(
-                                  right: i == methods.length - 1 ? 0 : 6,
-                                ),
-                                child: InkWell(
-                                  onTap: () => setDialogState(
-                                    () => selectedMethod = methods[i].value,
-                                  ),
-                                  borderRadius: BorderRadius.circular(
-                                    AppTheme.radiusSm,
-                                  ),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 4,
-                                      vertical: 7,
-                                    ),
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: selectedMethod == methods[i].value
-                                          ? AppColors.secondary
-                                          : AppColors.surface,
-                                      borderRadius: BorderRadius.circular(
-                                        AppTheme.radiusSm,
-                                      ),
-                                      border: Border.all(
-                                        color:
-                                            selectedMethod == methods[i].value
-                                            ? AppColors.secondary
-                                            : AppColors.cardBorder,
-                                      ),
-                                    ),
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Text(
-                                        methods[i].label,
-                                        maxLines: 1,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight:
-                                              selectedMethod == methods[i].value
-                                              ? FontWeight.w700
-                                              : FontWeight.w600,
-                                          color:
-                                              selectedMethod == methods[i].value
-                                              ? Colors.white
-                                              : AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: notesCtrl,
-                        style: const TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 12.5,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Notes (Optional)',
-                          hintText: 'e.g. Receipt reference or cash received',
-                          isDense: true,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: remainingAfter <= 0.009
-                              ? AppColors.successLight
-                              : AppColors.primaryLight,
-                          borderRadius: BorderRadius.circular(
-                            AppTheme.radiusSm,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                remainingAfter <= 0.009
-                                    ? 'Invoice will be marked Paid'
-                                    : 'Remaining due after payment:',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: remainingAfter <= 0.009
-                                      ? AppColors.success
-                                      : AppColors.primaryDark,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              DashboardFormatters.currency(
-                                remainingAfter,
-                                showDecimals: true,
-                              ),
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: remainingAfter <= 0.009
-                                    ? AppColors.success
-                                    : AppColors.primaryDark,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: isSaving
-                      ? null
-                      : () => Navigator.of(dialogCtx).pop(),
-                  child: const Text('Cancel'),
-                ),
-                ElevatedButton(
-                  onPressed: isSaving ? null : submit,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                  ),
-                  child: Text(isSaving ? 'Saving...' : 'Save Payment'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (dialogCtx) => RecordInvoicePaymentDialog(
+        sale: sale,
+        summary: summary,
+        liveCustomerBalance: customer?.outstandingBalance,
+        dialogWidth: _responsiveDialogWidth(440),
+        decimalInputFormatters: _decimalInputFormatters,
+        saleRepo: _saleRepo,
+      ),
     );
 
-    amountCtrl.dispose();
-    notesCtrl.dispose();
+    if (recordedAmount != null && recordedAmount > 0 && mounted) {
+      final invoiceNum = InvoiceService.getInvoiceNumber(sale);
+      await _loadData(showFullLoader: false);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Payment of ${DashboardFormatters.currency(recordedAmount, showDecimals: true)} recorded for $invoiceNum.',
+          ),
+          backgroundColor: AppColors.success,
+        ),
+      );
+    }
   }
 
   Future<void> _processSaleReturn(Sale sale) async {
-    if (sale.id == null || sale.isReturned == 1) return;
+    if (_isOpeningDialog || sale.id == null || sale.isReturned == 1) return;
+    _isOpeningDialog = true;
 
     SaleReturnSummary summary;
+    Customer? customer;
     try {
-      summary = await _saleRepo.getSaleReturnSummary(sale.id!);
+      final futures = <Future<dynamic>>[
+        _saleRepo.getSaleReturnSummary(sale.id!),
+        if (sale.customerId != null)
+          _customerRepo.getCustomerById(sale.customerId!),
+      ];
+      final results = await Future.wait<dynamic>(futures);
+      summary = results[0] as SaleReturnSummary;
+      if (sale.customerId != null) {
+        customer = results[1] as Customer?;
+      }
     } catch (e) {
+      _isOpeningDialog = false;
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -776,6 +568,7 @@ class _SalesScreenState extends State<SalesScreen>
       return;
     }
 
+    _isOpeningDialog = false;
     if (!mounted) return;
     if (summary.isFullyReturned) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -821,11 +614,13 @@ class _SalesScreenState extends State<SalesScreen>
 
     final int? restockedCount = await showDialog<int>(
       context: context,
-      builder: (dialogCtx) => _SaleReturnDialog(
+      barrierDismissible: false,
+      builder: (dialogCtx) => SaleReturnDialog(
         sale: sale,
         summary: summary,
+        liveCustomerBalance: customer?.outstandingBalance,
         returnableItems: returnableItems,
-        dialogWidth: _responsiveDialogWidth(480),
+        dialogWidth: _responsiveDialogWidth(510),
         decimalInputFormatters: _decimalInputFormatters,
         saleRepo: _saleRepo,
       ),
@@ -846,15 +641,13 @@ class _SalesScreenState extends State<SalesScreen>
   }
 
   void _showSaleDetailModal(Sale sale) {
+    final acc = _accountingForSale(sale);
     final items = sale.cartItems;
     final invoiceNum = InvoiceService.getInvoiceNumber(sale);
     final statusLabel = _paymentStatusForSale(sale);
     final statusStyle = _statusStyleForSale(sale);
-    final saleReturns = sale.id != null
-        ? (_returnsBySaleId[sale.id!] ?? const <SaleReturn>[])
-        : const <SaleReturn>[];
-    final totalRefunded = _refundedForSale(sale);
-    final canRecordPayment = sale.isReturned == 0 && sale.dueAmount > 0;
+    final saleReturns = acc.returns;
+    final canRecordPayment = _canRecordPaymentForSale(sale, acc);
 
     showDialog<void>(
       context: context,
@@ -887,10 +680,20 @@ class _SalesScreenState extends State<SalesScreen>
                 ),
               ),
               _buildStatusPill(statusLabel, statusStyle),
+              if (acc.isPartiallyReturned) ...[
+                const SizedBox(width: 6),
+                _buildStatusPill(
+                  'Partial Return',
+                  const _InvoiceStatusStyle(
+                    fg: AppColors.warning,
+                    bg: AppColors.warningLight,
+                  ),
+                ),
+              ],
             ],
           ),
           content: SizedBox(
-            width: _responsiveDialogWidth(510),
+            width: _responsiveDialogWidth(520),
             child: SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1029,67 +832,186 @@ class _SalesScreenState extends State<SalesScreen>
                     ),
                   const SizedBox(height: 4),
                   _detailAmountRow(
-                    'Total Amount',
+                    'Original Invoice Total',
                     DashboardFormatters.currency(
-                      sale.totalAmount,
+                      acc.originalGrossAmount,
                       showDecimals: true,
                     ),
-                    valueColor: AppColors.primaryDark,
-                    isBold: true,
+                    valueColor: AppColors.secondary,
+                    isBold: !acc.isPartiallyReturned && !acc.isFullyReturned,
                   ),
-                  _detailAmountRow(
-                    'Paid Amount',
-                    DashboardFormatters.currency(
-                      sale.paidAmount,
-                      showDecimals: true,
-                    ),
-                    valueColor: AppColors.success,
-                  ),
-                  if (sale.dueAmount > 0 && sale.isReturned == 0)
+                  if (acc.isPartiallyReturned || acc.isFullyReturned) ...[
                     _detailAmountRow(
-                      'Due Amount',
-                      DashboardFormatters.currency(
-                        sale.dueAmount,
-                        showDecimals: true,
-                      ),
+                      'Cash Refunds',
+                      '- ${DashboardFormatters.currency(acc.knownCashRefunds, showDecimals: true)}',
                       valueColor: AppColors.danger,
+                    ),
+                    _detailAmountRow(
+                      'Balance Deducted',
+                      acc.unknownBalanceDeductionCount > 0
+                          ? AccountingDisplayUtils.incompleteLabel
+                          : '- ${DashboardFormatters.currency(acc.knownBalanceDeductions, showDecimals: true)}',
+                      valueColor: acc.unknownBalanceDeductionCount > 0
+                          ? AppColors.warning
+                          : AppColors.danger,
+                    ),
+                    _detailAmountRow(
+                      'Net Invoice Total',
+                      acc.isFullyReturned
+                          ? DashboardFormatters.currency(0, showDecimals: true)
+                          : AccountingDisplayUtils.formatCurrencyOrIncomplete(
+                              acc.netInvoiceSales,
+                              showDecimals: true,
+                            ),
+                      valueColor: acc.isRevenueComplete
+                          ? AppColors.primaryDark
+                          : AppColors.warning,
                       isBold: true,
                     ),
-                  if (_hasAnyReturn(sale)) ...[
-                    const SizedBox(height: 8),
+                  ],
+                  _detailAmountRow(
+                    'Net Sales (Pre-Tax)',
+                    acc.isFullyReturned
+                        ? DashboardFormatters.currency(0, showDecimals: true)
+                        : AccountingDisplayUtils.formatCurrencyOrIncomplete(
+                            acc.netPreTaxRevenue,
+                            showDecimals: true,
+                          ),
+                    valueColor: acc.isRevenueComplete
+                        ? AppColors.secondary
+                        : AppColors.warning,
+                  ),
+                  _detailAmountRow(
+                    'Net Gross Profit',
+                    acc.isFullyReturned
+                        ? DashboardFormatters.currency(0, showDecimals: true)
+                        : AccountingDisplayUtils.formatCurrencyOrIncomplete(
+                            acc.grossProfit,
+                            showDecimals: true,
+                          ),
+                    valueColor: !acc.isProfitComplete
+                        ? AppColors.warning
+                        : ((acc.grossProfit ?? 0.0) >= 0
+                              ? AppColors.success
+                              : AppColors.danger),
+                  ),
+                  const Divider(height: 14, color: AppColors.cardBorder),
+                  _detailAmountRow(
+                    'Net Paid Amount',
+                    AccountingDisplayUtils.formatCurrencyOrIncomplete(
+                      acc.netPaidAmount,
+                      showDecimals: true,
+                    ),
+                    valueColor: acc.isDuePaymentComplete
+                        ? AppColors.success
+                        : AppColors.warning,
+                  ),
+                  if (!acc.isFullyReturned)
+                    _detailAmountRow(
+                      'Remaining Attributable Due',
+                      AccountingDisplayUtils.formatCurrencyOrIncomplete(
+                        acc.remainingAttributableDue,
+                        showDecimals: true,
+                      ),
+                      valueColor: !acc.isDuePaymentComplete
+                          ? AppColors.warning
+                          : ((acc.remainingAttributableDue ?? 0.0) > 0.009
+                                ? AppColors.danger
+                                : AppColors.textSecondary),
+                      isBold: true,
+                    ),
+                  if (saleReturns.isNotEmpty || acc.isFullyReturned) ...[
+                    const SizedBox(height: 10),
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
-                        color: AppColors.dangerLight,
+                        color: acc.isFullyReturned
+                            ? AppColors.dangerLight
+                            : AppColors.warningLight,
                         borderRadius: BorderRadius.circular(AppTheme.radiusSm),
                         border: Border.all(
-                          color: AppColors.danger.withValues(alpha: 0.25),
+                          color: (acc.isFullyReturned
+                                  ? AppColors.danger
+                                  : AppColors.warning)
+                              .withValues(alpha: 0.3),
                         ),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '$statusLabel • Refunded: ${DashboardFormatters.currency(totalRefunded, showDecimals: true)}',
-                            style: const TextStyle(
+                            acc.isFullyReturned
+                                ? 'Fully Returned (${saleReturns.length} return record${saleReturns.length == 1 ? '' : 's'})'
+                                : 'Partial Return History (${saleReturns.length} return record${saleReturns.length == 1 ? '' : 's'})',
+                            style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
-                              color: AppColors.danger,
+                              color: acc.isFullyReturned
+                                  ? AppColors.danger
+                                  : AppColors.warning,
                             ),
                           ),
-                          if (saleReturns.isNotEmpty &&
-                              (saleReturns.first.reason?.isNotEmpty ?? false))
-                            Padding(
-                              padding: const EdgeInsets.only(top: 2),
-                              child: Text(
-                                'Reason: ${saleReturns.first.reason}',
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  color: AppColors.textSecondary,
-                                ),
+                          for (final ret in saleReturns) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              '• ${InvoiceService.formatDateTime(ret.returnDate)} — '
+                              'Cash: ${DashboardFormatters.currency(ret.totalRefund, showDecimals: true)}, '
+                              'Bal. Deducted: ${ret.balanceDeducted != null ? DashboardFormatters.currency(ret.balanceDeducted!, showDecimals: true) : 'Unknown (legacy)'}'
+                              '${ret.reason?.trim().isNotEmpty == true ? ' • ${ret.reason!.trim()}' : ''}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: AppColors.textPrimary,
                               ),
                             ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (acc.hasWarnings) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(9),
+                      decoration: BoxDecoration(
+                        color: AppColors.warningLight,
+                        borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                        border: Border.all(
+                          color: AppColors.warning.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Row(
+                            children: [
+                              Icon(
+                                Icons.warning_amber_rounded,
+                                size: 15,
+                                color: AppColors.warning,
+                              ),
+                              SizedBox(width: 6),
+                              Text(
+                                'Accounting Completeness Notices',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.warning,
+                                ),
+                              ),
+                            ],
+                          ),
+                          for (final w in acc.warnings) ...[
+                            const SizedBox(height: 3),
+                            Text(
+                              '• ${w.message}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -1112,7 +1034,7 @@ class _SalesScreenState extends State<SalesScreen>
                 icon: const Icon(Icons.payments_outlined, size: 15),
                 label: const Text('Record Payment'),
               ),
-            if (sale.isReturned == 0)
+            if (!acc.isFullyReturned)
               OutlinedButton.icon(
                 onPressed: () {
                   Navigator.pop(ctx);
@@ -1194,24 +1116,27 @@ class _SalesScreenState extends State<SalesScreen>
   }
 
   _InvoiceStatusStyle _statusStyleForSale(Sale sale) {
-    if (_hasAnyReturn(sale)) {
-      return _isPartialRefund(sale)
-          ? const _InvoiceStatusStyle(
-              fg: AppColors.warning,
-              bg: AppColors.warningLight,
-            )
-          : const _InvoiceStatusStyle(
-              fg: AppColors.danger,
-              bg: AppColors.dangerLight,
-            );
+    final acc = _accountingForSale(sale);
+    if (acc.isFullyReturned) {
+      return const _InvoiceStatusStyle(
+        fg: AppColors.danger,
+        bg: AppColors.dangerLight,
+      );
     }
-    if (sale.dueAmount <= 0) {
+    final status = acc.effectivePaymentStatus;
+    if (status == null) {
+      return const _InvoiceStatusStyle(
+        fg: AppColors.warning,
+        bg: AppColors.warningLight,
+      );
+    }
+    if (status == 'Paid') {
       return const _InvoiceStatusStyle(
         fg: AppColors.success,
         bg: AppColors.successLight,
       );
     }
-    if (sale.paidAmount > 0) {
+    if (status == 'Partial') {
       return const _InvoiceStatusStyle(
         fg: AppColors.warning,
         bg: AppColors.warningLight,
@@ -1364,8 +1289,15 @@ class _SalesScreenState extends State<SalesScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // 2. Four Balanced KPI Summary Cards (Date-Range Scoped)
+                  // 2. Four Balanced KPI Summary Cards (Date-Range Scoped, Canonical Engine)
                   _buildSummaryRow(periodCaption),
+
+                  if (AccountingDisplayUtils.hasAnyIncompleteDimension(
+                    _periodAccounting,
+                  )) ...[
+                    const SizedBox(height: 10),
+                    _buildIncompleteAccountingBanner(),
+                  ],
 
                   const SizedBox(height: 12),
 
@@ -1410,45 +1342,123 @@ class _SalesScreenState extends State<SalesScreen>
   // 2. Summary Cards
   // ---------------------------------------------------------------------------
 
+  Widget _buildIncompleteAccountingBanner() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.warningLight,
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        border: Border.all(color: AppColors.warning.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.warning_amber_rounded,
+            size: 17,
+            color: AppColors.warning,
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              AccountingDisplayUtils.buildPeriodWarningSummary(
+                _periodAccounting,
+              ),
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSummaryRow(String periodCaption) {
+    final p = _periodAccounting;
+    final bool salesIncomplete = !p.isRevenueComplete || p.netPreTaxRevenue == null;
+    final bool profitIncomplete = !p.isProfitComplete || p.grossProfit == null;
+    final bool unitsIncomplete = p.netUnits == null;
+
+    final int incompleteRevCount =
+        AccountingDisplayUtils.countIncompleteRevenueSales(p);
+    final int incompleteProfitCount =
+        AccountingDisplayUtils.countIncompleteGrossProfitSales(p);
+    final int incompleteUnitsCount =
+        AccountingDisplayUtils.countIncompleteUnitSales(p);
+
     final cards = [
       _buildSummaryCard(
-        label: 'Gross Sales',
-        value: DashboardFormatters.currency(_totalSalesAmount),
-        subtitle:
-            '$_activeInvoicesCount active invoice${_activeInvoicesCount == 1 ? '' : 's'} • $periodCaption',
-        valueColor: AppColors.secondary,
-        iconColor: AppColors.primary,
-        iconBg: AppColors.primaryLight,
+        label: 'Net Sales (Pre-Tax)',
+        value: salesIncomplete
+            ? AccountingDisplayUtils.incompleteLabel
+            : DashboardFormatters.currency(p.netPreTaxRevenue!),
+        subtitle: salesIncomplete
+            ? AccountingDisplayUtils.verifiedBasisCurrencyNote(
+                p.verifiedBasisNetPreTaxRevenue,
+                incompleteRevCount,
+              )
+            : '${p.activeSalesCount} active invoice${p.activeSalesCount == 1 ? '' : 's'} • $periodCaption',
+        valueColor: salesIncomplete ? AppColors.warning : AppColors.secondary,
+        iconColor: salesIncomplete ? AppColors.warning : AppColors.primary,
+        iconBg: salesIncomplete ? AppColors.warningLight : AppColors.primaryLight,
         icon: Icons.payments_outlined,
+        showWarningIcon: salesIncomplete,
       ),
       _buildSummaryCard(
-        label: 'Net Profit',
-        value: DashboardFormatters.currency(_totalProfit),
-        subtitle: 'Profit on active sales • $periodCaption',
-        valueColor: _totalProfit > 0
-            ? AppColors.success
-            : (_totalProfit < 0 ? AppColors.danger : AppColors.secondary),
-        iconColor: AppColors.success,
-        iconBg: AppColors.successLight,
+        label: 'Gross Profit',
+        value: profitIncomplete
+            ? AccountingDisplayUtils.incompleteLabel
+            : DashboardFormatters.currency(p.grossProfit!),
+        subtitle: profitIncomplete
+            ? AccountingDisplayUtils.verifiedBasisCurrencyNote(
+                p.verifiedBasisGrossProfit,
+                incompleteProfitCount,
+              )
+            : 'Pre-tax profit after returns • $periodCaption',
+        valueColor: profitIncomplete
+            ? AppColors.warning
+            : (p.grossProfit! > 0
+                  ? AppColors.success
+                  : (p.grossProfit! < 0 ? AppColors.danger : AppColors.secondary)),
+        iconColor: profitIncomplete ? AppColors.warning : AppColors.success,
+        iconBg: profitIncomplete
+            ? AppColors.warningLight
+            : AppColors.successLight,
         icon: Icons.trending_up_rounded,
+        showWarningIcon: profitIncomplete,
       ),
       _buildSummaryCard(
-        label: 'Units Sold',
-        value: '$_totalItemsSold',
-        subtitle: 'Total quantity sold • $periodCaption',
-        valueColor: AppColors.secondary,
-        iconColor: AppColors.secondary,
-        iconBg: AppColors.surfaceSubtle,
+        label: 'Net Units Sold',
+        value: unitsIncomplete
+            ? AccountingDisplayUtils.incompleteLabel
+            : '${p.netUnits}',
+        subtitle: unitsIncomplete
+            ? AccountingDisplayUtils.verifiedBasisUnitsNote(
+                p.verifiedBasisNetUnits,
+                incompleteUnitsCount,
+              )
+            : 'Net quantity after returns • $periodCaption',
+        valueColor: unitsIncomplete ? AppColors.warning : AppColors.secondary,
+        iconColor: unitsIncomplete ? AppColors.warning : AppColors.secondary,
+        iconBg: unitsIncomplete
+            ? AppColors.warningLight
+            : AppColors.surfaceSubtle,
         icon: Icons.inventory_2_outlined,
+        showWarningIcon: unitsIncomplete,
       ),
       _buildSummaryCard(
-        label: 'Sales Returns',
-        value: '$_periodReturnsCount',
-        subtitle: _totalRefundedAmount > 0
-            ? 'Refunded ${DashboardFormatters.currency(_totalRefundedAmount)} • $periodCaption'
-            : 'No returns • $periodCaption',
-        valueColor: _periodReturnsCount > 0
+        label: 'Return Activity',
+        value: '${p.periodReturnActivityCount}',
+        subtitle: p.periodReturnActivityCashRefunds > 0
+            ? 'Cash refunded ${DashboardFormatters.currency(p.periodReturnActivityCashRefunds)} • $periodCaption'
+            : (p.periodReturnActivityCount > 0
+                  ? 'Due-deducted return(s) • $periodCaption'
+                  : 'No returns • $periodCaption'),
+        valueColor: p.periodReturnActivityCount > 0
             ? AppColors.danger
             : AppColors.secondary,
         iconColor: AppColors.danger,
@@ -1510,6 +1520,7 @@ class _SalesScreenState extends State<SalesScreen>
     required Color iconColor,
     required Color iconBg,
     required IconData icon,
+    bool showWarningIcon = false,
   }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
@@ -1545,24 +1556,42 @@ class _SalesScreenState extends State<SalesScreen>
             ],
           ),
           const SizedBox(height: 6),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              color: valueColor,
-              letterSpacing: -0.3,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
+          Row(
+            children: [
+              if (showWarningIcon) ...[
+                const Icon(
+                  Icons.warning_amber_rounded,
+                  size: 18,
+                  color: AppColors.warning,
+                ),
+                const SizedBox(width: 5),
+              ],
+              Expanded(
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: valueColor,
+                    letterSpacing: -0.3,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 3),
           Text(
             subtitle,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+            style: TextStyle(
+              fontSize: 11,
+              color: showWarningIcon ? AppColors.warning : AppColors.textMuted,
+              fontWeight: showWarningIcon ? FontWeight.w600 : FontWeight.w400,
+            ),
           ),
         ],
       ),
@@ -1702,7 +1731,7 @@ class _SalesScreenState extends State<SalesScreen>
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    'Returns ($_periodReturnsCount)',
+                    'Returns (${_periodAccounting.periodReturnActivityCount})',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: _returnsOnly
@@ -2136,12 +2165,19 @@ class _SalesScreenState extends State<SalesScreen>
   }
 
   Widget _buildInvoiceRow(Sale sale) {
-    final isReturned = sale.isReturned == 1;
+    final acc = _accountingForSale(sale);
+    final isReturned = acc.isFullyReturned;
+    final isPartialReturn = acc.isPartiallyReturned;
     final invoiceNum = InvoiceService.getInvoiceNumber(sale);
     final statusLabel = _paymentStatusForSale(sale);
     final statusStyle = _statusStyleForSale(sale);
-    final refunded = isReturned ? _refundedForSale(sale) : 0.0;
-    final canRecordPayment = !isReturned && sale.dueAmount > 0;
+    final canRecordPayment = _canRecordPaymentForSale(sale, acc);
+
+    final bool totalIncomplete = !isReturned && !acc.isRevenueComplete;
+    final bool paidIncomplete = !isReturned && !acc.isDuePaymentComplete;
+    final bool dueIncomplete = !isReturned && !acc.isDuePaymentComplete;
+    final double netDue = acc.remainingAttributableDue ?? 0.0;
+    final double netPaid = acc.netPaidAmount ?? 0.0;
 
     return InkWell(
       onTap: () => _showSaleDetailModal(sale),
@@ -2149,7 +2185,9 @@ class _SalesScreenState extends State<SalesScreen>
       child: Container(
         color: isReturned
             ? AppColors.dangerLight.withValues(alpha: 0.2)
-            : Colors.transparent,
+            : (isPartialReturn
+                  ? AppColors.warningLight.withValues(alpha: 0.16)
+                  : Colors.transparent),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
         child: Row(
           children: [
@@ -2240,7 +2278,7 @@ class _SalesScreenState extends State<SalesScreen>
               ),
             ),
 
-            // 4. Items
+            // 4. Items (net units after returns)
             Expanded(
               flex: 19,
               child: Padding(
@@ -2259,10 +2297,19 @@ class _SalesScreenState extends State<SalesScreen>
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
-                      '${sale.quantity} unit${sale.quantity == 1 ? '' : 's'}',
-                      style: const TextStyle(
+                      acc.netQuantity == null
+                          ? 'Units: Incomplete'
+                          : (acc.returnedQuantity > 0
+                                ? '${acc.netQuantity} net (${acc.returnedQuantity} ret)'
+                                : '${acc.netQuantity} unit${acc.netQuantity == 1 ? '' : 's'}'),
+                      style: TextStyle(
                         fontSize: 11,
-                        color: AppColors.textMuted,
+                        color: acc.netQuantity == null
+                            ? AppColors.warning
+                            : AppColors.textMuted,
+                        fontWeight: acc.netQuantity == null
+                            ? FontWeight.w600
+                            : FontWeight.w400,
                       ),
                     ),
                   ],
@@ -2270,80 +2317,160 @@ class _SalesScreenState extends State<SalesScreen>
               ),
             ),
 
-            // 5. Total Amount
+            // 5. Net Total Amount
             Expanded(
               flex: 10,
-              child: Text(
-                DashboardFormatters.currency(sale.totalAmount),
-                textAlign: TextAlign.right,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: isReturned
-                      ? AppColors.textMuted
-                      : AppColors.secondary,
-                  decoration: isReturned && !_isPartialRefund(sale)
-                      ? TextDecoration.lineThrough
-                      : null,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (totalIncomplete) ...[
+                        const Icon(
+                          Icons.warning_amber_rounded,
+                          size: 12.5,
+                          color: AppColors.warning,
+                        ),
+                        const SizedBox(width: 2),
+                      ],
+                      Flexible(
+                        child: Text(
+                          isReturned
+                              ? DashboardFormatters.currency(
+                                  acc.originalGrossAmount,
+                                )
+                              : (totalIncomplete
+                                    ? AccountingDisplayUtils.incompleteLabel
+                                    : DashboardFormatters.currency(
+                                        acc.netInvoiceSales!,
+                                      )),
+                          textAlign: TextAlign.right,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: totalIncomplete
+                                ? AppColors.warning
+                                : (isReturned
+                                      ? AppColors.textMuted
+                                      : AppColors.secondary),
+                            decoration: isReturned
+                                ? TextDecoration.lineThrough
+                                : null,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (isPartialReturn && !totalIncomplete)
+                    Text(
+                      'Orig ${DashboardFormatters.currency(acc.originalGrossAmount)}',
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: AppColors.textMuted,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                ],
               ),
             ),
 
-            // 6. Paid Amount
+            // 6. Net Paid Amount
             Expanded(
               flex: 10,
-              child: Text(
-                DashboardFormatters.currency(sale.paidAmount),
-                textAlign: TextAlign.right,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: !isReturned && sale.paidAmount > 0
-                      ? AppColors.textPrimary
-                      : AppColors.textSecondary,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    paidIncomplete
+                        ? AccountingDisplayUtils.incompleteLabel
+                        : DashboardFormatters.currency(netPaid),
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: paidIncomplete
+                          ? AppColors.warning
+                          : (!isReturned && netPaid > 0.009
+                                ? AppColors.textPrimary
+                                : AppColors.textSecondary),
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  if (acc.knownCashRefunds > 0.009)
+                    Text(
+                      'Ref -${DashboardFormatters.currency(acc.knownCashRefunds)}',
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: AppColors.danger,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                ],
               ),
             ),
 
-            // 7. Due Amount
+            // 7. Remaining Attributable Due Amount
             Expanded(
               flex: 10,
               child: Text(
                 isReturned
                     ? DashboardFormatters.currency(0)
-                    : DashboardFormatters.currency(sale.dueAmount),
+                    : (dueIncomplete
+                          ? AccountingDisplayUtils.incompleteLabel
+                          : DashboardFormatters.currency(netDue)),
                 textAlign: TextAlign.right,
                 style: TextStyle(
                   fontSize: 12.5,
-                  fontWeight: !isReturned && sale.dueAmount > 0
+                  fontWeight: dueIncomplete || (!isReturned && netDue > 0.009)
                       ? FontWeight.w700
                       : FontWeight.w500,
-                  color: !isReturned && sale.dueAmount > 0
-                      ? AppColors.danger
-                      : AppColors.textMuted,
+                  color: dueIncomplete
+                      ? AppColors.warning
+                      : (!isReturned && netDue > 0.009
+                            ? AppColors.danger
+                            : AppColors.textMuted),
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ),
 
-            // 8. Payment Status
+            // 8. Payment & Return Status
             Expanded(
               flex: 13,
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   _buildStatusPill(statusLabel, statusStyle),
-                  if (isReturned && refunded > 0) ...[
+                  if (isPartialReturn) ...[
+                    const SizedBox(height: 3),
+                    _buildStatusPill(
+                      'Partial Return',
+                      const _InvoiceStatusStyle(
+                        fg: AppColors.warning,
+                        bg: AppColors.warningLight,
+                      ),
+                    ),
+                  ],
+                  if ((isReturned || isPartialReturn) &&
+                      acc.totalKnownEconomicReversal > 0.009) ...[
                     const SizedBox(height: 2),
                     Text(
-                      'Refund: ${DashboardFormatters.currency(refunded)}',
-                      style: const TextStyle(
+                      acc.isRevenueComplete
+                          ? 'Rev: ${DashboardFormatters.currency(acc.totalKnownEconomicReversal)}'
+                          : 'Rev: Incomplete',
+                      style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w600,
-                        color: AppColors.danger,
-                        fontFeatures: [FontFeature.tabularFigures()],
+                        color: acc.isRevenueComplete
+                            ? AppColors.danger
+                            : AppColors.warning,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ],
@@ -2757,17 +2884,574 @@ class _SalesFilterDropdownState extends State<_SalesFilterDropdown> {
   }
 }
 
-class _SaleReturnDialog extends StatefulWidget {
+/// Stateful invoice payment dialog owning its [TextEditingController]s and
+/// validating against remaining attributable due (`D_rem`), live customer
+/// Khata balance, and legacy NULL balance-deduction guards.
+class RecordInvoicePaymentDialog extends StatefulWidget {
   final Sale sale;
   final SaleReturnSummary summary;
+  final double? liveCustomerBalance;
+  final double dialogWidth;
+  final List<TextInputFormatter> decimalInputFormatters;
+  final SaleRepository saleRepo;
+
+  const RecordInvoicePaymentDialog({
+    super.key,
+    required this.sale,
+    required this.summary,
+    this.liveCustomerBalance,
+    required this.dialogWidth,
+    required this.decimalInputFormatters,
+    required this.saleRepo,
+  });
+
+  @override
+  State<RecordInvoicePaymentDialog> createState() =>
+      _RecordInvoicePaymentDialogState();
+}
+
+class _RecordInvoicePaymentDialogState
+    extends State<RecordInvoicePaymentDialog> {
+  static const double _zeroEpsilon = 1e-9;
+  static const double _amountTolerance = 0.01;
+
+  late final TextEditingController _amountController;
+  late final TextEditingController _notesController;
+  String _selectedMethod = 'Cash';
+  String? _amountError;
+  bool _isSaving = false;
+
+  bool get _hasCustomer => widget.sale.customerId != null;
+
+  bool get _isBlockedByLegacy =>
+      (_hasCustomer || widget.sale.dueAmount > _zeroEpsilon) &&
+      widget.summary.hasUnknownLegacyBalanceDeduction;
+
+  double get _dRem {
+    if (_hasCustomer) {
+      return widget.summary.remainingAttributableDue;
+    }
+    final raw = widget.sale.dueAmount - widget.summary.priorBalanceDeducted;
+    return raw > 0.009 ? raw : 0.0;
+  }
+
+  double get _liveBalance => widget.liveCustomerBalance ?? 0.0;
+
+  double get _maxCollectable {
+    if (_isBlockedByLegacy) return 0.0;
+    if (_hasCustomer) {
+      return math.max(0.0, math.min(_dRem, _liveBalance));
+    }
+    return math.max(0.0, _dRem);
+  }
+
+  bool get _isBlockedByLiveBalance =>
+      !_isBlockedByLegacy && _hasCustomer && _liveBalance <= 0.009;
+
+  bool get _canSubmit => !_isBlockedByLegacy && _maxCollectable > 0.009;
+
+  String _formatAmount(double value) {
+    if (value == value.roundToDouble()) return value.toStringAsFixed(0);
+    return value.toStringAsFixed(2);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _amountController = TextEditingController(
+      text: _canSubmit ? _formatAmount(_maxCollectable) : '0',
+    );
+    _notesController = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    _notesController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSaving || !_canSubmit) return;
+    final parsed = double.tryParse(_amountController.text.trim());
+    if (parsed == null || !parsed.isFinite || parsed <= _zeroEpsilon) {
+      setState(() => _amountError = 'Enter a payment amount greater than 0.');
+      return;
+    }
+    if (_maxCollectable <= _zeroEpsilon ||
+        parsed > _maxCollectable + _amountTolerance) {
+      setState(
+        () => _amountError =
+            'Amount cannot exceed maximum collectable balance (${DashboardFormatters.currency(_maxCollectable, showDecimals: true)}).',
+      );
+      return;
+    }
+
+    setState(() {
+      _isSaving = true;
+      _amountError = null;
+    });
+
+    try {
+      await widget.saleRepo.recordInvoicePayment(
+        sale: widget.sale,
+        amount: parsed,
+        paymentMethod: _selectedMethod,
+        notes: _notesController.text.trim().isNotEmpty
+            ? _notesController.text.trim()
+            : null,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(parsed);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isSaving = false;
+        _amountError = e
+            .toString()
+            .replaceFirst('Bad state: ', '')
+            .replaceFirst('Invalid argument(s): ', '');
+      });
+    }
+  }
+
+  Widget _summaryRow(
+    String label,
+    String value, {
+    Color? valueColor,
+    bool isBold = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: isBold ? 12.5 : 12,
+                fontWeight: isBold ? FontWeight.w700 : FontWeight.w500,
+                color: isBold ? AppColors.textPrimary : AppColors.textSecondary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Text(
+            value,
+            textAlign: TextAlign.right,
+            style: TextStyle(
+              fontSize: isBold ? 13 : 12,
+              fontWeight: isBold ? FontWeight.w800 : FontWeight.w600,
+              color: valueColor ?? AppColors.textPrimary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sale = widget.sale;
+    final invoiceNum = InvoiceService.getInvoiceNumber(sale);
+    final parsedAmount = double.tryParse(_amountController.text.trim()) ?? 0.0;
+    final double remainingAfter = (_dRem - parsedAmount)
+        .clamp(0.0, _dRem)
+        .toDouble();
+
+    const methods = <({String value, String label})>[
+      (value: 'Cash', label: 'Cash'),
+      (value: 'Bank', label: 'Bank Transfer'),
+      (value: 'Card', label: 'Card'),
+    ];
+
+    return AlertDialog(
+      backgroundColor: AppColors.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+        side: const BorderSide(color: AppColors.cardBorder),
+      ),
+      title: const Row(
+        children: [
+          Icon(Icons.payments_outlined, color: AppColors.primary, size: 20),
+          SizedBox(width: 8),
+          Expanded(child: Text('Record Payment', style: AppTheme.cardTitleStyle)),
+        ],
+      ),
+      content: SizedBox(
+        width: widget.dialogWidth,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(11),
+                decoration: AppTheme.subtlePanelDecoration(),
+                child: Column(
+                  children: [
+                    _summaryRow('Invoice', invoiceNum),
+                    _summaryRow(
+                      'Customer',
+                      sale.customerName?.isNotEmpty == true
+                          ? sale.customerName!
+                          : 'Walk-in Customer',
+                    ),
+                    _summaryRow(
+                      'Invoice Total',
+                      DashboardFormatters.currency(
+                        sale.totalAmount,
+                        showDecimals: true,
+                      ),
+                    ),
+                    _summaryRow(
+                      'Paid So Far (Net)',
+                      DashboardFormatters.currency(
+                        widget.summary.remainingPaidRefundable,
+                        showDecimals: true,
+                      ),
+                      valueColor: AppColors.success,
+                    ),
+                    if (widget.summary.priorBalanceDeducted > 0.009)
+                      _summaryRow(
+                        'Return Balance Deducted',
+                        '- ${DashboardFormatters.currency(widget.summary.priorBalanceDeducted, showDecimals: true)}',
+                        valueColor: AppColors.warning,
+                      ),
+                    _summaryRow(
+                      'Remaining Attributable Due (D_rem)',
+                      _isBlockedByLegacy
+                          ? AccountingDisplayUtils.incompleteLabel
+                          : DashboardFormatters.currency(
+                              _dRem,
+                              showDecimals: true,
+                            ),
+                      valueColor: _isBlockedByLegacy
+                          ? AppColors.warning
+                          : AppColors.danger,
+                      isBold: true,
+                    ),
+                    if (_hasCustomer)
+                      _summaryRow(
+                        'Live Customer Balance',
+                        DashboardFormatters.currency(
+                          _liveBalance,
+                          showDecimals: true,
+                        ),
+                        valueColor: _liveBalance < _dRem - 0.009
+                            ? AppColors.warning
+                            : AppColors.secondary,
+                      ),
+                    if (_canSubmit)
+                      _summaryRow(
+                        'Max Collectable Now',
+                        DashboardFormatters.currency(
+                          _maxCollectable,
+                          showDecimals: true,
+                        ),
+                        valueColor: AppColors.primaryDark,
+                        isBold: true,
+                      ),
+                  ],
+                ),
+              ),
+              if (_isBlockedByLegacy) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningLight,
+                    borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                    border: Border.all(
+                      color: AppColors.warning.withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: const Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        size: 16,
+                        color: AppColors.warning,
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Automatic invoice payment is blocked because a legacy return on this invoice has an unrecorded balance deduction. Record any remaining customer settlement in Customers (Khata).',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ] else if (_isBlockedByLiveBalance) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningLight,
+                    borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                    border: Border.all(
+                      color: AppColors.warning.withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: const Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.info_outline_rounded,
+                        size: 16,
+                        color: AppColors.warning,
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'This customer\'s live Khata balance is already Rs 0.00 (likely settled directly via Customer Khata). No additional invoice payment can be deducted from customer balance.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ] else ...[
+                if (_hasCustomer && _liveBalance < _dRem - 0.009) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.warningLight,
+                      borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                    ),
+                    child: Text(
+                      'Capped to customer\'s live balance (${DashboardFormatters.currency(_liveBalance, showDecimals: true)}) because part of the Khata balance was already paid.',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                TextField(
+                  key: const Key('record_payment_amount_field'),
+                  controller: _amountController,
+                  enabled: !_isSaving && _canSubmit,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  inputFormatters: widget.decimalInputFormatters,
+                  onChanged: (_) => setState(() {
+                    _amountError = null;
+                  }),
+                  onSubmitted: (_) => _submit(),
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: 'Payment Amount (${AppStrings.currency}) *',
+                    prefixText: '${AppStrings.currency} ',
+                    errorText: _amountError,
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Payment Method',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    for (int i = 0; i < methods.length; i++)
+                      Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(
+                            right: i == methods.length - 1 ? 0 : 6,
+                          ),
+                          child: InkWell(
+                            onTap: _isSaving
+                                ? null
+                                : () => setState(
+                                    () => _selectedMethod = methods[i].value,
+                                  ),
+                            borderRadius: BorderRadius.circular(
+                              AppTheme.radiusSm,
+                            ),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 7,
+                              ),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: _selectedMethod == methods[i].value
+                                    ? AppColors.secondary
+                                    : AppColors.surface,
+                                borderRadius: BorderRadius.circular(
+                                  AppTheme.radiusSm,
+                                ),
+                                border: Border.all(
+                                  color: _selectedMethod == methods[i].value
+                                      ? AppColors.secondary
+                                      : AppColors.cardBorder,
+                                ),
+                              ),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  methods[i].label,
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight:
+                                        _selectedMethod == methods[i].value
+                                        ? FontWeight.w700
+                                        : FontWeight.w600,
+                                    color: _selectedMethod == methods[i].value
+                                        ? Colors.white
+                                        : AppColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _notesController,
+                  enabled: !_isSaving,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 12.5,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Notes (Optional)',
+                    hintText: 'e.g. Receipt reference or cash received',
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: remainingAfter <= 0.009
+                        ? AppColors.successLight
+                        : AppColors.primaryLight,
+                    borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          remainingAfter <= 0.009
+                              ? 'Invoice will be marked Paid'
+                              : 'Remaining attributable due after payment:',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: remainingAfter <= 0.009
+                                ? AppColors.success
+                                : AppColors.primaryDark,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        DashboardFormatters.currency(
+                          remainingAfter,
+                          showDecimals: true,
+                        ),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: remainingAfter <= 0.009
+                              ? AppColors.success
+                              : AppColors.primaryDark,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          key: const Key('record_payment_submit_button'),
+          onPressed: (_isSaving || !_canSubmit) ? null : _submit,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+            elevation: 0,
+          ),
+          child: Text(_isSaving ? 'Saving...' : 'Save Payment'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Stateful Sale Return dialog with two explicit editable monetary inputs
+/// (Cash Refund and Balance Deduction), enforcing Policy 1 (`C_max = P_rem`),
+/// attributable due (`D_rem`), live customer balance, combined economic
+/// reversal (`V_rem`), strict zero-ceiling guards, and legacy NULL locks.
+class SaleReturnDialog extends StatefulWidget {
+  final Sale sale;
+  final SaleReturnSummary summary;
+  final double? liveCustomerBalance;
   final List<({CartItem item, int remainingQty})> returnableItems;
   final double dialogWidth;
   final List<TextInputFormatter> decimalInputFormatters;
   final SaleRepository saleRepo;
 
-  const _SaleReturnDialog({
+  const SaleReturnDialog({
+    super.key,
     required this.sale,
     required this.summary,
+    this.liveCustomerBalance,
     required this.returnableItems,
     required this.dialogWidth,
     required this.decimalInputFormatters,
@@ -2775,16 +3459,49 @@ class _SaleReturnDialog extends StatefulWidget {
   });
 
   @override
-  State<_SaleReturnDialog> createState() => _SaleReturnDialogState();
+  State<SaleReturnDialog> createState() => _SaleReturnDialogState();
 }
 
-class _SaleReturnDialogState extends State<_SaleReturnDialog> {
+class _SaleReturnDialogState extends State<SaleReturnDialog> {
+  static const double _zeroEpsilon = 1e-9;
+  static const double _amountTolerance = 0.01;
+
   late final TextEditingController _reasonController;
   late final TextEditingController _refundAmountController;
+  late final TextEditingController _balanceDeductController;
   late final List<int> _selectedQuantities;
-  bool _refundManuallyEdited = false;
+  bool _amountsManuallyEdited = false;
   bool _isSubmitting = false;
   String? _errorText;
+
+  bool get _hasCustomer => widget.sale.customerId != null;
+
+  double get _vRem => widget.summary.remainingReturnableValue;
+
+  double get _pRem => widget.summary.remainingPaidRefundable;
+
+  double get _dRem => widget.summary.remainingAttributableDue;
+
+  double get _liveBalance => widget.liveCustomerBalance ?? 0.0;
+
+  bool get _hasLegacyUnknownDeduction =>
+      _hasCustomer && widget.summary.hasUnknownLegacyBalanceDeduction;
+
+  bool get _canDeductBalance =>
+      _hasCustomer &&
+      !_hasLegacyUnknownDeduction &&
+      _dRem > _zeroEpsilon &&
+      _liveBalance > _zeroEpsilon &&
+      (widget.sale.totalAmount <= 0 || _vRem > _zeroEpsilon);
+
+  double get _maxCashRefund =>
+      widget.sale.totalAmount > 0 ? math.min(_pRem, _vRem) : _pRem;
+
+  double get _maxBalanceDeduct {
+    if (!_canDeductBalance) return 0.0;
+    final cap = math.min(_dRem, _liveBalance);
+    return widget.sale.totalAmount > 0 ? math.min(cap, _vRem) : cap;
+  }
 
   @override
   void initState() {
@@ -2793,9 +3510,12 @@ class _SaleReturnDialogState extends State<_SaleReturnDialog> {
     _selectedQuantities = widget.returnableItems
         .map((entry) => entry.remainingQty)
         .toList();
-    final initialRefund = _suggestedRefund();
+    final suggested = _computeSuggestedSplit();
     _refundAmountController = TextEditingController(
-      text: _formatAmount(initialRefund),
+      text: _formatAmount(suggested.cashRefund),
+    );
+    _balanceDeductController = TextEditingController(
+      text: _formatAmount(suggested.balanceDeduct),
     );
   }
 
@@ -2803,12 +3523,16 @@ class _SaleReturnDialogState extends State<_SaleReturnDialog> {
   void dispose() {
     _reasonController.dispose();
     _refundAmountController.dispose();
+    _balanceDeductController.dispose();
     super.dispose();
   }
 
   String _formatAmount(double value) {
-    if (value == value.roundToDouble()) return value.toStringAsFixed(0);
-    return value.toStringAsFixed(2);
+    final safe = value <= _zeroEpsilon ? 0.0 : value;
+    if ((safe - safe.roundToDouble()).abs() < 0.005) {
+      return safe.roundToDouble().toStringAsFixed(0);
+    }
+    return safe.toStringAsFixed(2);
   }
 
   bool get _isFullRemainingSelection {
@@ -2820,35 +3544,55 @@ class _SaleReturnDialogState extends State<_SaleReturnDialog> {
     return true;
   }
 
-  double _selectedItemsValue() {
-    double sum = 0.0;
-    for (int i = 0; i < widget.returnableItems.length; i++) {
-      sum += widget.returnableItems[i].item.unitPrice * _selectedQuantities[i];
-    }
-    return sum;
-  }
-
-  double _suggestedRefund() {
-    final maxAllowed = widget.summary.remainingRefundableAmount;
-    if (_isFullRemainingSelection && widget.summary.priorRefundedTotal <= 0) {
-      final paid = widget.sale.paidAmount;
-      return paid <= maxAllowed ? paid : maxAllowed;
-    }
-    final selectedVal = _selectedItemsValue();
-    return selectedVal <= maxAllowed ? selectedVal : maxAllowed;
-  }
-
-  double _estimatedBalanceDeduct() {
-    if (widget.sale.customerId == null || widget.sale.dueAmount <= 0) {
-      return 0.0;
-    }
+  double _selectedProportionalInvoiceValue() {
     if (_isFullRemainingSelection) {
-      return widget.sale.dueAmount;
+      return _vRem;
     }
-    final selectedVal = _selectedItemsValue();
-    return selectedVal <= widget.sale.dueAmount
-        ? selectedVal
-        : widget.sale.dueAmount;
+
+    double selectedCatalogSubtotal = 0.0;
+    for (int i = 0; i < widget.returnableItems.length; i++) {
+      selectedCatalogSubtotal +=
+          widget.returnableItems[i].item.unitPrice * _selectedQuantities[i];
+    }
+    if (selectedCatalogSubtotal <= _zeroEpsilon) return 0.0;
+
+    final origItems = widget.sale.cartItems;
+    double originalCatalogSubtotal = 0.0;
+    if (origItems.isNotEmpty) {
+      for (final it in origItems) {
+        originalCatalogSubtotal += it.unitPrice * it.quantity;
+      }
+    } else {
+      originalCatalogSubtotal = widget.sale.unitPrice * widget.sale.quantity;
+    }
+
+    final double proportional =
+        (originalCatalogSubtotal > _zeroEpsilon && widget.sale.totalAmount > 0)
+        ? (selectedCatalogSubtotal *
+              (widget.sale.totalAmount / originalCatalogSubtotal))
+        : selectedCatalogSubtotal;
+    return math.min(proportional, _vRem);
+  }
+
+  /// Auto-suggests due deduction first (`B <= min(D_rem, liveBalance, V_rem)`),
+  /// then eligible cash refund (`C <= min(P_rem, V_rem - B)`).
+  ({double cashRefund, double balanceDeduct}) _computeSuggestedSplit() {
+    final double selectedVal = _selectedProportionalInvoiceValue();
+    final double maxCombined = widget.sale.totalAmount > 0
+        ? math.min(_vRem, _maxCashRefund + _maxBalanceDeduct)
+        : (_maxCashRefund + _maxBalanceDeduct);
+    final double targetEconomic = math.min(selectedVal, maxCombined);
+
+    final double suggestedDeduct = _canDeductBalance
+        ? math.min(targetEconomic, _maxBalanceDeduct)
+        : 0.0;
+    final double remainder = math.max(0.0, targetEconomic - suggestedDeduct);
+    final double suggestedRefund = math.min(remainder, _maxCashRefund);
+
+    return (
+      cashRefund: suggestedRefund <= _zeroEpsilon ? 0.0 : suggestedRefund,
+      balanceDeduct: suggestedDeduct <= _zeroEpsilon ? 0.0 : suggestedDeduct,
+    );
   }
 
   void _updateQuantity(int index, int nextQty) {
@@ -2857,16 +3601,180 @@ class _SaleReturnDialogState extends State<_SaleReturnDialog> {
     setState(() {
       _selectedQuantities[index] = clamped;
       _errorText = null;
-      if (!_refundManuallyEdited) {
-        _refundAmountController.text = _formatAmount(_suggestedRefund());
+      if (!_amountsManuallyEdited) {
+        final suggested = _computeSuggestedSplit();
+        _refundAmountController.text = _formatAmount(suggested.cashRefund);
+        _balanceDeductController.text = _formatAmount(suggested.balanceDeduct);
       }
     });
+  }
+
+  Widget _limitRow(String label, String value, {Color? valueColor}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1.5),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: valueColor ?? AppColors.textPrimary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _submit() async {
+    if (_isSubmitting) return;
+    final itemsToReturn = <CartItem>[];
+    int totalUnits = 0;
+    for (int i = 0; i < widget.returnableItems.length; i++) {
+      final qty = _selectedQuantities[i];
+      if (qty > 0) {
+        itemsToReturn.add(
+          widget.returnableItems[i].item.copyWith(quantity: qty),
+        );
+        totalUnits += qty;
+      }
+    }
+    if (itemsToReturn.isEmpty) {
+      setState(() => _errorText = 'Select at least 1 unit to return.');
+      return;
+    }
+
+    final rawRefundText = _refundAmountController.text.trim();
+    final double? refund = rawRefundText.isEmpty
+        ? 0.0
+        : double.tryParse(rawRefundText);
+    if (refund == null || !refund.isFinite || refund < 0) {
+      setState(() => _errorText = 'Enter a valid non-negative cash refund.');
+      return;
+    }
+
+    final rawDeductText = _balanceDeductController.text.trim();
+    final double? deduct = rawDeductText.isEmpty
+        ? 0.0
+        : double.tryParse(rawDeductText);
+    if (deduct == null || !deduct.isFinite || deduct < 0) {
+      setState(
+        () => _errorText = 'Enter a valid non-negative balance deduction.',
+      );
+      return;
+    }
+
+    // Strict zero-ceiling validation matching SaleRepository._addSaleReturnWithExecutor
+    if (refund > _zeroEpsilon &&
+        (_pRem <= _zeroEpsilon || refund > _pRem + _amountTolerance)) {
+      setState(
+        () => _errorText =
+            'Cash refund (${DashboardFormatters.currency(refund, showDecimals: true)}) cannot exceed remaining paid amount P_rem (${DashboardFormatters.currency(_pRem, showDecimals: true)}).',
+      );
+      return;
+    }
+
+    if (deduct > _zeroEpsilon) {
+      if (!_hasCustomer) {
+        setState(
+          () =>
+              _errorText = 'Walk-in sales have no customer balance to deduct.',
+        );
+        return;
+      }
+      if (_hasLegacyUnknownDeduction) {
+        setState(
+          () => _errorText =
+              'Balance deduction is blocked because a legacy return on this invoice has an unrecorded balance deduction.',
+        );
+        return;
+      }
+      if (_dRem <= _zeroEpsilon || deduct > _dRem + _amountTolerance) {
+        setState(
+          () => _errorText =
+              'Balance deduction (${DashboardFormatters.currency(deduct, showDecimals: true)}) cannot exceed remaining attributable due D_rem (${DashboardFormatters.currency(_dRem, showDecimals: true)}).',
+        );
+        return;
+      }
+      if (_liveBalance <= _zeroEpsilon ||
+          deduct > _liveBalance + _amountTolerance) {
+        setState(
+          () => _errorText =
+              'Balance deduction (${DashboardFormatters.currency(deduct, showDecimals: true)}) cannot exceed live customer balance (${DashboardFormatters.currency(_liveBalance, showDecimals: true)}).',
+        );
+        return;
+      }
+    }
+
+    final double combined = refund + deduct;
+    if (widget.sale.totalAmount > 0 &&
+        combined > _zeroEpsilon &&
+        (_vRem <= _zeroEpsilon || combined > _vRem + _amountTolerance)) {
+      setState(
+        () => _errorText =
+            'Combined cash refund + balance deduction (${DashboardFormatters.currency(combined, showDecimals: true)}) cannot exceed remaining returnable value V_rem (${DashboardFormatters.currency(_vRem, showDecimals: true)}).',
+      );
+      return;
+    }
+
+    setState(() {
+      _isSubmitting = true;
+      _errorText = null;
+    });
+
+    final ret = SaleReturn(
+      saleId: widget.sale.id!,
+      invoiceNo: InvoiceService.getInvoiceNumber(widget.sale),
+      customerName: widget.sale.customerName ?? 'Walk-in Customer',
+      totalRefund: refund,
+      balanceDeducted: deduct,
+      reason: _reasonController.text.trim().isNotEmpty
+          ? _reasonController.text.trim()
+          : 'Customer Return',
+      itemsJson: CartItem.encodeList(itemsToReturn),
+    );
+
+    try {
+      await widget.saleRepo.addSaleReturn(
+        ret,
+        itemsToReturn,
+        customerBalanceDeduct: deduct,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isSubmitting = false;
+        _errorText = e
+            .toString()
+            .replaceFirst('Bad state: ', '')
+            .replaceFirst('Invalid argument(s): ', '');
+      });
+      return;
+    }
+
+    if (!mounted) return;
+    Navigator.pop(context, totalUnits);
   }
 
   @override
   Widget build(BuildContext context) {
     final sale = widget.sale;
-    final balanceDeduct = _estimatedBalanceDeduct();
+    final parsedRefund =
+        double.tryParse(_refundAmountController.text.trim()) ?? 0.0;
+    final parsedDeduct =
+        double.tryParse(_balanceDeductController.text.trim()) ?? 0.0;
+    final combined = parsedRefund + parsedDeduct;
 
     return AlertDialog(
       backgroundColor: AppColors.surface,
@@ -2902,7 +3810,67 @@ class _SaleReturnDialogState extends State<_SaleReturnDialog> {
                   color: AppColors.textSecondary,
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
+              // Accounting Ceilings Summary Panel
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: AppTheme.subtlePanelDecoration(),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Return Accounting Ceilings',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 11.5,
+                        color: AppColors.secondary,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    _limitRow(
+                      'Remaining Returnable Value (V_rem)',
+                      DashboardFormatters.currency(_vRem, showDecimals: true),
+                      valueColor: AppColors.secondary,
+                    ),
+                    _limitRow(
+                      'Max Cash Refund (P_rem)',
+                      DashboardFormatters.currency(_pRem, showDecimals: true),
+                      valueColor: _pRem > _zeroEpsilon
+                          ? AppColors.primaryDark
+                          : AppColors.textMuted,
+                    ),
+                    if (_hasCustomer) ...[
+                      _limitRow(
+                        'Remaining Attributable Due (D_rem)',
+                        _hasLegacyUnknownDeduction
+                            ? AccountingDisplayUtils.incompleteLabel
+                            : DashboardFormatters.currency(
+                                _dRem,
+                                showDecimals: true,
+                              ),
+                        valueColor: _hasLegacyUnknownDeduction
+                            ? AppColors.warning
+                            : (_dRem > _zeroEpsilon
+                                  ? AppColors.danger
+                                  : AppColors.textMuted),
+                      ),
+                      _limitRow(
+                        'Live Customer Balance',
+                        DashboardFormatters.currency(
+                          _liveBalance,
+                          showDecimals: true,
+                        ),
+                        valueColor: _liveBalance < _dRem - 0.009
+                            ? AppColors.warning
+                            : AppColors.textPrimary,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              // Item quantity selectors
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(10),
@@ -3005,7 +3973,43 @@ class _SaleReturnDialogState extends State<_SaleReturnDialog> {
                   ],
                 ),
               ),
-              if (balanceDeduct > 0) ...[
+              if (_hasLegacyUnknownDeduction) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningLight,
+                    borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                    border: Border.all(
+                      color: AppColors.warning.withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: const Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        size: 15,
+                        color: AppColors.warning,
+                      ),
+                      SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          'Legacy return detected with unrecorded balance deduction. Customer balance deduction is locked to Rs 0; cash refund up to P_rem remains permitted.',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ] else if (_hasCustomer &&
+                  _dRem > _zeroEpsilon &&
+                  _liveBalance < _dRem - 0.009) ...[
                 const SizedBox(height: 10),
                 Container(
                   width: double.infinity,
@@ -3018,9 +4022,9 @@ class _SaleReturnDialogState extends State<_SaleReturnDialog> {
                     borderRadius: BorderRadius.circular(AppTheme.radiusSm),
                   ),
                   child: Text(
-                    'Up to ${DashboardFormatters.currency(balanceDeduct, showDecimals: true)} of unpaid due will be deducted from the customer balance.',
+                    'Balance deduction is capped at live customer balance (${DashboardFormatters.currency(_liveBalance, showDecimals: true)}).',
                     style: const TextStyle(
-                      fontSize: 11.5,
+                      fontSize: 11,
                       fontWeight: FontWeight.w600,
                       color: AppColors.textPrimary,
                     ),
@@ -3028,12 +4032,14 @@ class _SaleReturnDialogState extends State<_SaleReturnDialog> {
                 ),
               ],
               const SizedBox(height: 12),
+              // Explicit Editable Input 1: Cash Refund (capped at P_rem)
               TextField(
+                key: const Key('sale_return_cash_refund_field'),
                 controller: _refundAmountController,
-                enabled: !_isSubmitting,
+                enabled: !_isSubmitting && _maxCashRefund > _zeroEpsilon,
                 onChanged: (_) {
-                  _refundManuallyEdited = true;
-                  if (_errorText != null) setState(() => _errorText = null);
+                  _amountsManuallyEdited = true;
+                  setState(() => _errorText = null);
                 },
                 style: const TextStyle(
                   color: AppColors.textPrimary,
@@ -3042,15 +4048,105 @@ class _SaleReturnDialogState extends State<_SaleReturnDialog> {
                 ),
                 inputFormatters: widget.decimalInputFormatters,
                 decoration: InputDecoration(
-                  labelText: 'Refund Amount (${AppStrings.currency}) *',
+                  labelText: 'Cash Refund (${AppStrings.currency})',
+                  helperText: _maxCashRefund > _zeroEpsilon
+                      ? 'Max cash refund (P_rem): ${DashboardFormatters.currency(_maxCashRefund, showDecimals: true)}'
+                      : 'No remaining cash paid eligible for refund (P_rem = 0)',
                   prefixText: '${AppStrings.currency} ',
-                  errorText: _errorText,
                   isDense: true,
                 ),
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
               ),
+              const SizedBox(height: 12),
+              // Explicit Editable Input 2: Balance Deduction (capped at min(D_rem, liveBalance, V_rem))
+              TextField(
+                key: const Key('sale_return_balance_deduct_field'),
+                controller: _balanceDeductController,
+                enabled: !_isSubmitting && _canDeductBalance,
+                onChanged: (_) {
+                  _amountsManuallyEdited = true;
+                  setState(() => _errorText = null);
+                },
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+                inputFormatters: widget.decimalInputFormatters,
+                decoration: InputDecoration(
+                  labelText: 'Customer Balance Deduction (${AppStrings.currency})',
+                  helperText: _canDeductBalance
+                      ? 'Max balance deduction: ${DashboardFormatters.currency(_maxBalanceDeduct, showDecimals: true)}'
+                      : (!_hasCustomer
+                            ? 'Walk-in sales have no customer balance'
+                            : (_hasLegacyUnknownDeduction
+                                  ? 'Locked to 0 due to legacy unknown deduction'
+                                  : 'No attributable due or live customer balance available')),
+                  prefixText: '${AppStrings.currency} ',
+                  isDense: true,
+                ),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              // Live combined reversal bar
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: (widget.sale.totalAmount > 0 &&
+                          combined > _vRem + _amountTolerance)
+                      ? AppColors.dangerLight
+                      : AppColors.primaryLight,
+                  borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+                ),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Total Economic Reversal (Cash + Deduction):',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      DashboardFormatters.currency(
+                        combined,
+                        showDecimals: true,
+                      ),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: (widget.sale.totalAmount > 0 &&
+                                combined > _vRem + _amountTolerance)
+                            ? AppColors.danger
+                            : AppColors.primaryDark,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_errorText != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _errorText!,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.danger,
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               TextField(
                 controller: _reasonController,
@@ -3075,82 +4171,8 @@ class _SaleReturnDialogState extends State<_SaleReturnDialog> {
           child: const Text('Cancel'),
         ),
         ElevatedButton(
-          onPressed: _isSubmitting
-              ? null
-              : () async {
-                  final itemsToReturn = <CartItem>[];
-                  int totalUnits = 0;
-                  for (int i = 0; i < widget.returnableItems.length; i++) {
-                    final qty = _selectedQuantities[i];
-                    if (qty > 0) {
-                      itemsToReturn.add(
-                        widget.returnableItems[i].item.copyWith(quantity: qty),
-                      );
-                      totalUnits += qty;
-                    }
-                  }
-                  if (itemsToReturn.isEmpty) {
-                    setState(
-                      () => _errorText =
-                          'Select at least 1 unit to return.',
-                    );
-                    return;
-                  }
-
-                  final refund = double.tryParse(
-                    _refundAmountController.text.trim(),
-                  );
-                  if (refund == null || refund < 0) {
-                    setState(
-                      () => _errorText = 'Enter a valid non-negative refund.',
-                    );
-                    return;
-                  }
-                  if (refund > widget.summary.remainingRefundableAmount + 0.01) {
-                    setState(
-                      () => _errorText =
-                          'Refund cannot exceed remaining refundable amount (${DashboardFormatters.currency(widget.summary.remainingRefundableAmount)}).',
-                    );
-                    return;
-                  }
-
-                  setState(() {
-                    _isSubmitting = true;
-                    _errorText = null;
-                  });
-
-                  final ret = SaleReturn(
-                    saleId: sale.id!,
-                    invoiceNo: InvoiceService.getInvoiceNumber(sale),
-                    customerName: sale.customerName ?? 'Walk-in Customer',
-                    totalRefund: refund,
-                    reason: _reasonController.text.trim().isNotEmpty
-                        ? _reasonController.text.trim()
-                        : 'Customer Return',
-                    itemsJson: CartItem.encodeList(itemsToReturn),
-                  );
-
-                  try {
-                    await widget.saleRepo.addSaleReturn(
-                      ret,
-                      itemsToReturn,
-                      customerBalanceDeduct: balanceDeduct,
-                    );
-                  } catch (e) {
-                    if (!mounted) return;
-                    setState(() {
-                      _isSubmitting = false;
-                      _errorText = e
-                          .toString()
-                          .replaceFirst('Bad state: ', '')
-                          .replaceFirst('Invalid argument(s): ', '');
-                    });
-                    return;
-                  }
-
-                  if (!context.mounted) return;
-                  Navigator.pop(context, totalUnits);
-                },
+          key: const Key('sale_return_confirm_button'),
+          onPressed: _isSubmitting ? null : _submit,
           style: ElevatedButton.styleFrom(
             backgroundColor: AppColors.danger,
             foregroundColor: Colors.white,

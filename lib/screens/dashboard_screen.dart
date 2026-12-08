@@ -12,6 +12,7 @@ import '../models/dashboard_models.dart';
 import '../models/product_model.dart';
 import '../models/purchase_model.dart';
 import '../models/sale_model.dart';
+import '../models/sale_return_model.dart';
 import '../models/supplier_model.dart';
 import '../services/invoice_service.dart';
 import '../services/shop_profile_service.dart';
@@ -55,6 +56,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   Map<int, List<DeviceModel>> _compatibilityMap = {};
   Map<int, List<SellableProductVariant>> _variantsMap = {};
   List<Sale> _sales = [];
+  List<SaleReturn> _saleReturns = [];
   List<Purchase> _purchases = [];
   List<PurchaseReturn> _purchaseReturns = [];
   List<Customer> _customers = [];
@@ -96,6 +98,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         _compatRepo.getCategories(),
         _compatRepo.getCompatibilityMapForAllProducts(),
         _saleRepo.getAllSales(),
+        _saleRepo.getAllSaleReturns(),
         _purchaseRepo.getAllPurchases(),
         _purchaseRepo.getAllPurchaseReturns(),
         _customerRepo.getAllCustomers(),
@@ -115,14 +118,15 @@ class _DashboardScreenState extends State<DashboardScreen>
       _managedCategories = results[4] as List<AccessoryCategory>;
       _compatibilityMap = results[5] as Map<int, List<DeviceModel>>;
       _sales = results[6] as List<Sale>;
-      _purchases = results[7] as List<Purchase>;
-      _purchaseReturns = results[8] as List<PurchaseReturn>;
-      _customers = results[9] as List<Customer>;
-      _udhaarCustomers = results[10] as List<Customer>;
-      _totalReceivables = results[11] as double;
-      _suppliers = results[12] as List<Supplier>;
-      _totalPayables = results[13] as double;
-      _variantsMap = results[14] as Map<int, List<SellableProductVariant>>;
+      _saleReturns = results[7] as List<SaleReturn>;
+      _purchases = results[8] as List<Purchase>;
+      _purchaseReturns = results[9] as List<PurchaseReturn>;
+      _customers = results[10] as List<Customer>;
+      _udhaarCustomers = results[11] as List<Customer>;
+      _totalReceivables = results[12] as double;
+      _suppliers = results[13] as List<Supplier>;
+      _totalPayables = results[14] as double;
+      _variantsMap = results[15] as Map<int, List<SellableProductVariant>>;
 
       _recomputeViewData(stopLoading: true);
     } catch (e) {
@@ -144,6 +148,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       lowStockProducts: _lowStockProducts,
       managedCategories: _managedCategories,
       sales: _sales,
+      saleReturns: _saleReturns,
       purchases: _purchases,
       purchaseReturns: _purchaseReturns,
       udhaarCustomers: _udhaarCustomers,

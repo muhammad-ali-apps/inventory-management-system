@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../models/dashboard_models.dart';
+import '../../../utils/accounting_display_utils.dart';
 import '../../../utils/constants.dart';
 import '../common/erp_empty_state.dart';
 
@@ -25,11 +26,15 @@ class AccessoriesBrandPerformanceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final visible = brands.take(5).toList();
-    final bool hasSales = visible.any((b) => b.revenue > 0);
+    final bool hasSales = visible.any(
+      (b) => (b.revenue ?? b.verifiedBasisRevenue) > 0 || !b.isRevenueComplete,
+    );
     final double maxMetric = visible.isEmpty
         ? 1.0
         : visible.fold<double>(0.0, (maxVal, b) {
-            final metric = hasSales ? b.revenue : b.stockValue;
+            final metric = hasSales
+                ? (b.revenue ?? b.verifiedBasisRevenue)
+                : b.stockValue;
             return metric > maxVal ? metric : maxVal;
           });
     final double safeMax = maxMetric > 0 ? maxMetric : 1.0;
@@ -138,8 +143,23 @@ class AccessoriesBrandPerformanceCard extends StatelessWidget {
     bool hasSales,
     double safeMax,
   ) {
-    final double metric = hasSales ? b.revenue : b.stockValue;
+    final bool revIncomplete = !b.isRevenueComplete || b.revenue == null;
+    final bool qtyIncomplete = !b.isQuantityComplete || b.unitsSold == null;
+    final double metric = hasSales
+        ? (b.revenue ?? b.verifiedBasisRevenue)
+        : b.stockValue;
     final double ratio = metric > 0 ? (metric / safeMax).clamp(0.05, 1.0) : 0.04;
+
+    final String unitsSubtitle = qtyIncomplete
+        ? 'Sold: Incomplete (verified: ${b.verifiedBasisUnitsSold})'
+        : '${b.unitsSold} sold';
+    final String rightSubtitle = revIncomplete
+        ? AccountingDisplayUtils.verifiedBasisCurrencyNote(
+            b.verifiedBasisRevenue,
+            b.incompleteItemCount,
+            recordNoun: 'item',
+          )
+        : 'Stock: ${DashboardFormatters.currency(b.stockValue)}';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -162,10 +182,12 @@ class AccessoriesBrandPerformanceCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 1),
                   Text(
-                    '${b.productCount} product${b.productCount == 1 ? '' : 's'} • ${b.unitsSold} sold',
-                    style: const TextStyle(
+                    '${b.productCount} product${b.productCount == 1 ? '' : 's'} • $unitsSubtitle',
+                    style: TextStyle(
                       fontSize: 11,
-                      color: AppColors.textSecondary,
+                      color: qtyIncomplete
+                          ? AppColors.warning
+                          : AppColors.textSecondary,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -177,23 +199,42 @@ class AccessoriesBrandPerformanceCard extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(
-                  DashboardFormatters.currency(b.revenue),
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (revIncomplete) ...[
+                      const Icon(
+                        Icons.warning_amber_rounded,
+                        size: 13,
+                        color: AppColors.warning,
+                      ),
+                      const SizedBox(width: 3),
+                    ],
+                    Text(
+                      revIncomplete
+                          ? AccountingDisplayUtils.incompleteLabel
+                          : DashboardFormatters.currency(b.revenue!),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: revIncomplete
+                            ? AppColors.warning
+                            : AppColors.textPrimary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 1),
                 Text(
-                  'Stock: ${DashboardFormatters.currency(b.stockValue)}',
-                  style: const TextStyle(
+                  rightSubtitle,
+                  style: TextStyle(
                     fontSize: 10.5,
                     fontWeight: FontWeight.w500,
-                    color: AppColors.textSecondary,
-                    fontFeatures: [FontFeature.tabularFigures()],
+                    color: revIncomplete
+                        ? AppColors.warning
+                        : AppColors.textSecondary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
@@ -208,7 +249,9 @@ class AccessoriesBrandPerformanceCard extends StatelessWidget {
             minHeight: 4.5,
             backgroundColor: AppColors.surfaceSubtle,
             valueColor: AlwaysStoppedAnimation<Color>(
-              idx == 0 ? AppColors.primary : AppColors.navyMuted,
+              revIncomplete
+                  ? AppColors.warning
+                  : (idx == 0 ? AppColors.primary : AppColors.navyMuted),
             ),
           ),
         ),

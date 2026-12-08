@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/dashboard_models.dart';
+import '../../utils/accounting_display_utils.dart';
 import '../../utils/constants.dart';
 
 enum _TopProductSort { revenue, units }
@@ -31,20 +32,32 @@ class _TopSellingProductsCardState extends State<TopSellingProductsCard> {
   List<TopSellingProductStat> get _ranked {
     final list = List<TopSellingProductStat>.from(widget.products);
     if (_sortBy == _TopProductSort.units) {
-      list.sort((a, b) => b.unitsSold.compareTo(a.unitsSold));
+      list.sort(
+        (a, b) => (b.unitsSold ?? b.verifiedBasisUnitsSold).compareTo(
+          a.unitsSold ?? a.verifiedBasisUnitsSold,
+        ),
+      );
     } else {
-      list.sort((a, b) => b.revenue.compareTo(a.revenue));
+      list.sort(
+        (a, b) => (b.revenue ?? b.verifiedBasisRevenue).compareTo(
+          a.revenue ?? a.verifiedBasisRevenue,
+        ),
+      );
     }
     return list.take(5).toList();
   }
 
   String _subtitleForStat(TopSellingProductStat stat) {
-    final unitsLabel =
-        '${stat.unitsSold} unit${stat.unitsSold == 1 ? '' : 's'} sold';
+    final unitsLabel = stat.isQuantityComplete && stat.unitsSold != null
+        ? '${stat.unitsSold} net unit${stat.unitsSold == 1 ? '' : 's'}'
+        : 'Units: Incomplete (verified: ${stat.verifiedBasisUnitsSold})';
+    final revNote = !stat.isRevenueComplete
+        ? ' • Verified rev: ${DashboardFormatters.currency(stat.verifiedBasisRevenue)}'
+        : '';
     if (stat.brand != null && stat.brand!.trim().isNotEmpty) {
-      return '${stat.brand!.trim()} • $unitsLabel';
+      return '${stat.brand!.trim()} • $unitsLabel$revNote';
     }
-    return unitsLabel;
+    return '$unitsLabel$revNote';
   }
 
   @override
@@ -53,8 +66,11 @@ class _TopSellingProductsCardState extends State<TopSellingProductsCard> {
     final double maxMetric = topItems.isEmpty
         ? 1.0
         : (_sortBy == _TopProductSort.units
-            ? topItems.first.unitsSold.toDouble()
-            : topItems.first.revenue);
+              ? (topItems.first.unitsSold ??
+                        topItems.first.verifiedBasisUnitsSold)
+                    .toDouble()
+              : (topItems.first.revenue ??
+                    topItems.first.verifiedBasisRevenue));
     final double safeMax = maxMetric > 0 ? maxMetric : 1.0;
 
     final Widget bodyContent = ConstrainedBox(
@@ -154,10 +170,11 @@ class _TopSellingProductsCardState extends State<TopSellingProductsCard> {
     double safeMax,
   ) {
     final double metric = _sortBy == _TopProductSort.units
-        ? stat.unitsSold.toDouble()
-        : stat.revenue;
+        ? (stat.unitsSold ?? stat.verifiedBasisUnitsSold).toDouble()
+        : (stat.revenue ?? stat.verifiedBasisRevenue);
     final double ratio = (metric / safeMax).clamp(0.05, 1.0);
     final bool isLeader = idx == 0;
+    final bool revIncomplete = !stat.isRevenueComplete || stat.revenue == null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -188,7 +205,7 @@ class _TopSellingProductsCardState extends State<TopSellingProductsCard> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    stat.productName,
+                    stat.displayName,
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
@@ -199,9 +216,11 @@ class _TopSellingProductsCardState extends State<TopSellingProductsCard> {
                   ),
                   Text(
                     _subtitleForStat(stat),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11,
-                      color: AppColors.textSecondary,
+                      color: stat.hasIncompleteAccounting
+                          ? AppColors.warning
+                          : AppColors.textSecondary,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -210,14 +229,31 @@ class _TopSellingProductsCardState extends State<TopSellingProductsCard> {
               ),
             ),
             const SizedBox(width: 10),
-            Text(
-              DashboardFormatters.currency(stat.revenue),
-              style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (revIncomplete) ...[
+                  const Icon(
+                    Icons.warning_amber_rounded,
+                    size: 13,
+                    color: AppColors.warning,
+                  ),
+                  const SizedBox(width: 3),
+                ],
+                Text(
+                  revIncomplete
+                      ? AccountingDisplayUtils.incompleteLabel
+                      : DashboardFormatters.currency(stat.revenue!),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: revIncomplete
+                        ? AppColors.warning
+                        : AppColors.textPrimary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -229,7 +265,9 @@ class _TopSellingProductsCardState extends State<TopSellingProductsCard> {
             minHeight: 4.5,
             backgroundColor: AppColors.surfaceSubtle,
             valueColor: AlwaysStoppedAnimation<Color>(
-              isLeader ? AppColors.primary : AppColors.navyMuted,
+              revIncomplete
+                  ? AppColors.warning
+                  : (isLeader ? AppColors.primary : AppColors.navyMuted),
             ),
           ),
         ),

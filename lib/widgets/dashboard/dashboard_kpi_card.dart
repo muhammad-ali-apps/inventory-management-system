@@ -12,6 +12,8 @@ class DashboardKpiCard extends StatefulWidget {
   final Color iconBgColor;
   final double? trendPercent;
   final String? badgeText;
+  final Color? valueColor;
+  final bool showWarningIcon;
   final VoidCallback? onTap;
 
   const DashboardKpiCard({
@@ -24,6 +26,8 @@ class DashboardKpiCard extends StatefulWidget {
     required this.iconBgColor,
     this.trendPercent,
     this.badgeText,
+    this.valueColor,
+    this.showWarningIcon = false,
     this.onTap,
   });
 
@@ -90,25 +94,56 @@ class _DashboardKpiCardState extends State<DashboardKpiCard> {
 
               const SizedBox(height: 10),
 
-              // Main Value + optional trend %
+              // Main Value + optional warning/badge/trend %
               Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
+                  if (widget.showWarningIcon) ...[
+                    const Icon(
+                      Icons.warning_amber_rounded,
+                      size: 18,
+                      color: AppColors.warning,
+                    ),
+                    const SizedBox(width: 5),
+                  ],
                   Expanded(
                     child: Text(
                       widget.value,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary,
+                        color: widget.valueColor ?? AppColors.textPrimary,
                         letterSpacing: -0.4,
-                        fontFeatures: [FontFeature.tabularFigures()],
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                  if (widget.badgeText != null) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.warningLight,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: AppColors.warning.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Text(
+                        widget.badgeText!,
+                        style: const TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.warning,
+                        ),
+                      ),
+                    ),
+                  ],
                   if (widget.trendPercent != null) ...[
                     const SizedBox(width: 6),
                     _TrendText(percent: widget.trendPercent!),

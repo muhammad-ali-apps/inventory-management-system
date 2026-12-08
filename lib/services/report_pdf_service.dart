@@ -1,10 +1,10 @@
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-import '../models/cart_item_model.dart';
 import '../models/dashboard_models.dart';
 import '../models/investment_model.dart';
 import '../models/purchase_model.dart';
@@ -12,32 +12,49 @@ import '../models/sale_model.dart';
 import '../models/sale_return_model.dart';
 import '../services/invoice_service.dart';
 import '../services/shop_profile_service.dart';
+import '../utils/accounting_display_utils.dart';
 import '../utils/constants.dart';
+import '../utils/sales_accounting_utils.dart';
 
 class ReportChartPoint {
   final String label;
   final String title;
-  final double amount;
+  final double? amount;
+  final double verifiedBasisAmount;
+  final bool isComplete;
   final int ordersCount;
 
   const ReportChartPoint({
     required this.label,
     required this.title,
     required this.amount,
+    double? verifiedBasisAmount,
+    this.isComplete = true,
     required this.ordersCount,
-  });
+  }) : verifiedBasisAmount = verifiedBasisAmount ?? (amount ?? 0.0);
+
+  double get plotAmount => amount ?? verifiedBasisAmount;
 }
 
 class ReportTopProduct {
   final String productName;
-  final int unitsSold;
-  final double revenue;
+  final int? unitsSold;
+  final int verifiedBasisUnitsSold;
+  final double? revenue;
+  final double verifiedBasisRevenue;
+  final bool isQuantityComplete;
+  final bool isRevenueComplete;
 
   const ReportTopProduct({
     required this.productName,
     required this.unitsSold,
+    int? verifiedBasisUnitsSold,
     required this.revenue,
-  });
+    double? verifiedBasisRevenue,
+    this.isQuantityComplete = true,
+    this.isRevenueComplete = true,
+  }) : verifiedBasisUnitsSold = verifiedBasisUnitsSold ?? (unitsSold ?? 0),
+       verifiedBasisRevenue = verifiedBasisRevenue ?? (revenue ?? 0.0);
 }
 
 class ReportCustomerPayment {
@@ -60,15 +77,9 @@ class ReportPdfData {
   final String periodLabel;
   final DateTime generatedAt;
 
-  // Financial Summary
-  final double totalRevenue;
-  final double totalCost;
-  final double grossProfit;
-  final double totalExpenses;
-  final int operatingExpenseCount;
-  final double netProfit;
-  final int totalOrders;
-  final int totalUnitsSold;
+  /// Canonical Schema v9 period sales accounting result (Policy 1A/2A/3A).
+  /// Single source of truth shared directly with `ReportsScreen`.
+  final PeriodSalesAccountingResult salesAccounting;
 
   // Current Inventory Snapshot
   final double inventoryCostValue;
@@ -79,7 +90,13 @@ class ReportPdfData {
   // Analytics & Activity Records in Period
   final List<ReportChartPoint> trendPoints;
   final List<ReportTopProduct> topProducts;
-  final List<Sale> periodSales;
+
+  /// All sales created in the reporting period (including fully returned sales)
+  /// used strictly for physical Stock Out movement and chronological activity
+  /// logging — never included in financial KPIs.
+  final List<Sale> allPeriodSales;
+
+  /// Sale returns processed during the reporting period (actual `returnDate`).
   final List<SaleReturn> periodSaleReturns;
   final List<Purchase> periodPurchases;
   final List<PurchaseReturn> periodPurchaseReturns;
@@ -89,21 +106,14 @@ class ReportPdfData {
   const ReportPdfData({
     required this.periodLabel,
     required this.generatedAt,
-    required this.totalRevenue,
-    required this.totalCost,
-    required this.grossProfit,
-    required this.totalExpenses,
-    required this.operatingExpenseCount,
-    required this.netProfit,
-    required this.totalOrders,
-    required this.totalUnitsSold,
+    required this.salesAccounting,
     required this.inventoryCostValue,
     required this.inventoryRetailValue,
     required this.totalProductsCount,
     required this.lowStockCount,
     required this.trendPoints,
     required this.topProducts,
-    required this.periodSales,
+    required this.allPeriodSales,
     required this.periodSaleReturns,
     required this.periodPurchases,
     required this.periodPurchaseReturns,
@@ -195,12 +205,6 @@ class ReportPdfService {
   static String _currency(double value) =>
       _safe(DashboardFormatters.currency(value));
 
-  static String _paymentStatus(Sale sale) {
-    if (sale.dueAmount <= 0) return 'Paid';
-    if (sale.paidAmount > 0) return 'Partial';
-    return 'Unpaid';
-  }
-
   static String _purchasePaymentStatus(Purchase po) {
     if (po.dueAmount <= 0) return 'Paid';
     if (po.paidAmount > 0) return 'Partial';
@@ -249,6 +253,12 @@ class ReportPdfService {
     final shopPhone = _safe(profile.shopPhone);
     final logoBytes = profile.logoBytes;
     final safePeriod = _safe(data.periodLabel);
+
+    final activeSaleResults = data.salesAccounting.saleResults
+        .where((r) => !r.isFullyReturned)
+        .toList(growable: false);
+    final bool hasIncompleteAccounting =
+        AccountingDisplayUtils.hasAnyIncompleteDimension(data.salesAccounting);
 
     final stockInLines = _buildStockInLines(data);
     final stockOutLines = _buildStockOutLines(data);
@@ -300,11 +310,15 @@ class ReportPdfService {
             pw.SizedBox(height: 18),
 
             // 1. Business Overview
-            _buildSectionTitle('1. Business Summary'),
+            _buildSectionTitle('1. Business Summary (Pre-Tax Net Accounting)'),
             pw.SizedBox(height: 8),
-            _buildOverviewCards(data),
+            _buildOverviewCards(data.salesAccounting),
+            if (hasIncompleteAccounting) ...[
+              pw.SizedBox(height: 8),
+              _buildIncompleteWarningBox(data.salesAccounting),
+            ],
             pw.SizedBox(height: 10),
-            _buildPaymentSummaryBar(data),
+            _buildPaymentSummaryBar(data.salesAccounting, activeSaleResults),
             pw.SizedBox(height: 18),
 
             // 2. Sales Progress Chart + Top Items
@@ -313,7 +327,7 @@ class ReportPdfService {
             _buildSalesChart(data.trendPoints, safePeriod),
             if (data.topProducts.isNotEmpty) ...[
               pw.SizedBox(height: 12),
-              _buildSubTitle('Best-Selling Items'),
+              _buildSubTitle('Best-Selling Items (Net, Variant-Wise)'),
               pw.SizedBox(height: 6),
               _buildTopProductsTable(data.topProducts),
             ],
@@ -321,13 +335,13 @@ class ReportPdfService {
 
             // 3. Sales & Customer Payment Details
             _buildSectionTitle(
-              '3. Sales Details (${data.periodSales.length} Bill${data.periodSales.length == 1 ? '' : 's'})',
+              '3. Active Sales Details (${activeSaleResults.length} Bill${activeSaleResults.length == 1 ? '' : 's'})',
             ),
             pw.SizedBox(height: 8),
-            if (data.periodSales.isEmpty)
-              _buildEmptyBox('No sales were recorded during this period.')
+            if (activeSaleResults.isEmpty)
+              _buildEmptyBox('No active sales were recorded during this period.')
             else
-              _buildSalesTable(data.periodSales),
+              _buildSalesTable(activeSaleResults, data.salesAccounting),
             pw.SizedBox(height: 18),
 
             // 4. Stock Summary (Stock In & Stock Out)
@@ -558,45 +572,141 @@ class ReportPdfService {
   // 1. Business Overview & Simple Payment Summary
   // ---------------------------------------------------------------------------
 
-  pw.Widget _buildOverviewCards(ReportPdfData data) {
+  pw.Widget _buildOverviewCards(PeriodSalesAccountingResult acc) {
+    final bool salesIncomplete =
+        !acc.isRevenueComplete || acc.netPreTaxRevenue == null;
+    final bool cogsIncomplete = !acc.isCogsComplete || acc.netCogs == null;
+    final bool grossProfitIncomplete =
+        !acc.isProfitComplete || acc.grossProfit == null;
+    final bool expensesIncomplete = acc.operatingExpenses == null;
+    final bool netProfitIncomplete =
+        !acc.isProfitComplete || acc.netProfit == null;
+
+    final int incRevCount =
+        AccountingDisplayUtils.countIncompleteRevenueSales(acc);
+    final int incCogsCount =
+        AccountingDisplayUtils.countIncompleteCogsSales(acc);
+    final int incExpCount =
+        AccountingDisplayUtils.countInvalidExpenseRecords(acc);
+    final int incNetProfitCount =
+        AccountingDisplayUtils.countIncompleteNetProfitRecords(acc);
+
+    final String unitsText = acc.netUnits != null
+        ? '${acc.netUnits} net items'
+        : 'Units: Incomplete';
+
     return pw.Row(
       children: [
         pw.Expanded(
           child: _buildSimpleCard(
-            title: 'Total Sales',
-            value: _currency(data.totalRevenue),
-            note: '${data.totalOrders} bills  |  ${data.totalUnitsSold} items',
-            valueColor: _navy,
+            title: 'Net Sales (Pre-Tax)',
+            value: salesIncomplete
+                ? AccountingDisplayUtils.incompleteLabel
+                : _currency(acc.netPreTaxRevenue!),
+            note: salesIncomplete
+                ? _safe(
+                    AccountingDisplayUtils.verifiedBasisCurrencyNote(
+                      acc.verifiedBasisNetPreTaxRevenue,
+                      incRevCount,
+                    ),
+                  )
+                : '${acc.activeSalesCount} bills  |  $unitsText',
+            valueColor: salesIncomplete ? _warning : _navy,
+            isWarning: salesIncomplete,
           ),
         ),
         pw.SizedBox(width: 8),
         pw.Expanded(
           child: _buildSimpleCard(
-            title: 'Item Cost',
-            value: _currency(data.totalCost),
-            note: 'Sales Profit: ${_currency(data.grossProfit)}',
-            valueColor: _navy,
+            title: 'Net Item Cost (COGS)',
+            value: cogsIncomplete
+                ? AccountingDisplayUtils.incompleteLabel
+                : _currency(acc.netCogs!),
+            note: cogsIncomplete
+                ? _safe(
+                    AccountingDisplayUtils.verifiedBasisCurrencyNote(
+                      acc.verifiedBasisNetCogs,
+                      incCogsCount,
+                    ),
+                  )
+                : (grossProfitIncomplete
+                      ? 'Gross Profit: Incomplete'
+                      : 'Gross Profit: ${_currency(acc.grossProfit!)}'),
+            valueColor: cogsIncomplete ? _warning : _navy,
+            isWarning: cogsIncomplete,
           ),
         ),
         pw.SizedBox(width: 8),
         pw.Expanded(
           child: _buildSimpleCard(
             title: 'Shop Expenses',
-            value: _currency(data.totalExpenses),
-            note: '${data.operatingExpenseCount} expense record(s)',
-            valueColor: _navy,
+            value: expensesIncomplete
+                ? AccountingDisplayUtils.incompleteLabel
+                : _currency(acc.operatingExpenses!),
+            note: expensesIncomplete
+                ? _safe(
+                    AccountingDisplayUtils.verifiedBasisCurrencyNote(
+                      acc.verifiedBasisOperatingExpenses,
+                      incExpCount,
+                    ),
+                  )
+                : '${acc.operatingExpenseCount} expense record(s)',
+            valueColor: expensesIncomplete ? _warning : _navy,
+            isWarning: expensesIncomplete,
           ),
         ),
         pw.SizedBox(width: 8),
         pw.Expanded(
           child: _buildSimpleCard(
             title: 'Net Profit',
-            value: _currency(data.netProfit),
-            note: data.netProfit >= 0 ? 'After cost & expenses' : 'Net loss',
-            valueColor: data.netProfit >= 0 ? _success : _danger,
+            value: netProfitIncomplete
+                ? AccountingDisplayUtils.incompleteLabel
+                : _currency(acc.netProfit!),
+            note: netProfitIncomplete
+                ? _safe(
+                    AccountingDisplayUtils.verifiedBasisCurrencyNote(
+                      acc.verifiedBasisNetProfit,
+                      incNetProfitCount,
+                    ),
+                  )
+                : (acc.netProfit! >= 0 ? 'After COGS & expenses' : 'Net loss'),
+            valueColor: netProfitIncomplete
+                ? _warning
+                : (acc.netProfit! >= 0 ? _success : _danger),
+            isWarning: netProfitIncomplete,
           ),
         ),
       ],
+    );
+  }
+
+  pw.Widget _buildIncompleteWarningBox(PeriodSalesAccountingResult acc) {
+    return pw.Container(
+      width: double.infinity,
+      padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: pw.BoxDecoration(
+        color: _warningLight,
+        borderRadius: pw.BorderRadius.circular(5),
+        border: pw.Border.all(color: _warning, width: 0.8),
+      ),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Text(
+            'ACCOUNTING COMPLETENESS NOTICE',
+            style: pw.TextStyle(
+              fontSize: 7.5,
+              fontWeight: pw.FontWeight.bold,
+              color: _warning,
+            ),
+          ),
+          pw.SizedBox(height: 2),
+          pw.Text(
+            _safe(AccountingDisplayUtils.buildPeriodWarningSummary(acc)),
+            style: pw.TextStyle(fontSize: 7.8, color: _textPrimary),
+          ),
+        ],
+      ),
     );
   }
 
@@ -605,13 +715,17 @@ class ReportPdfService {
     required String value,
     required String note,
     required PdfColor valueColor,
+    bool isWarning = false,
   }) {
     return pw.Container(
       padding: const pw.EdgeInsets.all(10),
       decoration: pw.BoxDecoration(
-        color: PdfColors.white,
+        color: isWarning ? _warningLight : PdfColors.white,
         borderRadius: pw.BorderRadius.circular(6),
-        border: pw.Border.all(color: _border, width: 0.8),
+        border: pw.Border.all(
+          color: isWarning ? _warning : _border,
+          width: 0.8,
+        ),
       ),
       child: pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -626,9 +740,9 @@ class ReportPdfService {
           ),
           pw.SizedBox(height: 5),
           pw.Text(
-            value,
+            _safe(value),
             style: pw.TextStyle(
-              fontSize: 12.5,
+              fontSize: 12,
               fontWeight: pw.FontWeight.bold,
               color: valueColor,
             ),
@@ -636,32 +750,42 @@ class ReportPdfService {
           pw.SizedBox(height: 3),
           pw.Text(
             _safe(note),
-            style: pw.TextStyle(fontSize: 7.5, color: _textMuted),
+            style: pw.TextStyle(
+              fontSize: 7.2,
+              color: isWarning ? _warning : _textMuted,
+            ),
           ),
         ],
       ),
     );
   }
 
-  pw.Widget _buildPaymentSummaryBar(ReportPdfData data) {
+  pw.Widget _buildPaymentSummaryBar(
+    PeriodSalesAccountingResult acc,
+    List<SaleAccountingResult> activeResults,
+  ) {
     int paidCount = 0;
     int partialCount = 0;
     int unpaidCount = 0;
-    double received = 0;
-    double due = 0;
+    int incompleteCount = 0;
 
-    for (final s in data.periodSales) {
-      received += s.paidAmount;
-      due += s.dueAmount;
-      final st = _paymentStatus(s);
+    for (final res in activeResults) {
+      final st = res.effectivePaymentStatus;
       if (st == 'Paid') {
         paidCount++;
       } else if (st == 'Partial') {
         partialCount++;
-      } else {
+      } else if (st == 'Unpaid') {
         unpaidCount++;
+      } else {
+        incompleteCount++;
       }
     }
+
+    final bool receivedIncomplete =
+        !acc.isDuePaymentComplete || acc.netPaidAmount == null;
+    final bool dueIncomplete =
+        !acc.isDuePaymentComplete || acc.remainingAttributableDue == null;
 
     return pw.Container(
       padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -670,30 +794,60 @@ class ReportPdfService {
         borderRadius: pw.BorderRadius.circular(6),
         border: pw.Border.all(color: _border, width: 0.7),
       ),
-      child: pw.Row(
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          pw.Expanded(
-            child: _buildStatPair('Paid Bills', '$paidCount', _success),
+          pw.Row(
+            children: [
+              pw.Expanded(
+                child: _buildStatPair('Paid Bills', '$paidCount', _success),
+              ),
+              pw.Expanded(
+                child: _buildStatPair('Partial Bills', '$partialCount', _warning),
+              ),
+              pw.Expanded(
+                child: _buildStatPair('Unpaid Bills', '$unpaidCount', _danger),
+              ),
+              if (incompleteCount > 0)
+                pw.Expanded(
+                  child: _buildStatPair(
+                    'Incomplete',
+                    '$incompleteCount',
+                    _warning,
+                  ),
+                ),
+              pw.Expanded(
+                child: _buildStatPair(
+                  'Net Received',
+                  receivedIncomplete
+                      ? AccountingDisplayUtils.incompleteLabel
+                      : _currency(acc.netPaidAmount!),
+                  receivedIncomplete ? _warning : _navy,
+                ),
+              ),
+              pw.Expanded(
+                child: _buildStatPair(
+                  'Remaining Due',
+                  dueIncomplete
+                      ? AccountingDisplayUtils.incompleteLabel
+                      : _currency(acc.remainingAttributableDue!),
+                  dueIncomplete
+                      ? _warning
+                      : ((acc.remainingAttributableDue ?? 0.0) > 0.009
+                            ? _danger
+                            : _textMuted),
+                ),
+              ),
+            ],
           ),
-          pw.Expanded(
-            child: _buildStatPair('Partial Bills', '$partialCount', _warning),
-          ),
-          pw.Expanded(
-            child: _buildStatPair('Unpaid Bills', '$unpaidCount', _danger),
-          ),
-          pw.Expanded(
-            child: _buildStatPair(
-              'Amount Received',
-              _currency(received),
-              _navy,
+          pw.SizedBox(height: 5),
+          pw.Text(
+            _safe(
+              'Period Return Activity (by return date): ${acc.periodReturnActivityCount} return(s), '
+              '${_currency(acc.periodReturnActivityCashRefunds)} cash refunded. '
+              'Financial KPIs attribute partial returns to original sale dates.',
             ),
-          ),
-          pw.Expanded(
-            child: _buildStatPair(
-              'Remaining Due',
-              _currency(due),
-              due > 0 ? _danger : _textMuted,
-            ),
+            style: pw.TextStyle(fontSize: 7, color: _textMuted),
           ),
         ],
       ),
@@ -726,7 +880,7 @@ class ReportPdfService {
   // ---------------------------------------------------------------------------
 
   pw.Widget _buildSalesChart(List<ReportChartPoint> points, String periodLabel) {
-    final hasSales = points.any((p) => p.amount > 0);
+    final hasSales = points.any((p) => p.plotAmount > 0 || p.ordersCount > 0);
     if (points.isEmpty || !hasSales) {
       return _buildEmptyBox(
         'No sales chart data available for $periodLabel.',
@@ -736,8 +890,8 @@ class ReportPdfService {
     double maxVal = 0;
     int peakIndex = 0;
     for (int i = 0; i < points.length; i++) {
-      if (points[i].amount > maxVal) {
-        maxVal = points[i].amount;
+      if (points[i].plotAmount > maxVal) {
+        maxVal = points[i].plotAmount;
         peakIndex = i;
       }
     }
@@ -761,7 +915,7 @@ class ReportPdfService {
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
               pw.Text(
-                'Sales by Date (${AppStrings.currency})',
+                'Net Pre-Tax Sales by Date (${AppStrings.currency})',
                 style: pw.TextStyle(
                   fontSize: 9.5,
                   fontWeight: pw.FontWeight.bold,
@@ -769,11 +923,13 @@ class ReportPdfService {
                 ),
               ),
               pw.Text(
-                'Highest Day: ${_currency(peak.amount)} on ${_safe(peak.label)}',
+                peak.amount != null
+                    ? 'Highest Bucket: ${_currency(peak.amount!)} on ${_safe(peak.label)}'
+                    : 'Highest Verified Bucket: ${_currency(peak.verifiedBasisAmount)} on ${_safe(peak.label)} (Incomplete)',
                 style: pw.TextStyle(
                   fontSize: 8,
                   fontWeight: pw.FontWeight.bold,
-                  color: _primaryDark,
+                  color: peak.isComplete ? _primaryDark : _warning,
                 ),
               ),
             ],
@@ -912,8 +1068,9 @@ class ReportPdfService {
     required bool compact,
   }) {
     final double usable = plotHeight - 16;
-    final double barHeight = point.amount > 0
-        ? math.max(4.0, (point.amount / yMax) * usable)
+    final double plotted = point.plotAmount;
+    final double barHeight = plotted > 0
+        ? math.max(4.0, (plotted / yMax) * usable)
         : 0.0;
 
     return pw.Padding(
@@ -921,13 +1078,17 @@ class ReportPdfService {
       child: pw.Column(
         mainAxisAlignment: pw.MainAxisAlignment.end,
         children: [
-          if (point.amount > 0 && showValue) ...[
+          if (plotted > 0 && showValue) ...[
             pw.Text(
-              _formatAxisTick(point.amount),
+              point.isComplete
+                  ? _formatAxisTick(plotted)
+                  : '${_formatAxisTick(plotted)}*',
               style: pw.TextStyle(
                 fontSize: 6.5,
                 fontWeight: isPeak ? pw.FontWeight.bold : pw.FontWeight.normal,
-                color: isPeak ? _navy : _textSecondary,
+                color: !point.isComplete
+                    ? _warning
+                    : (isPeak ? _navy : _textSecondary),
               ),
               maxLines: 1,
             ),
@@ -938,7 +1099,9 @@ class ReportPdfService {
               width: compact ? 7 : 18,
               height: barHeight,
               decoration: pw.BoxDecoration(
-                color: isPeak ? _navy : _primary,
+                color: !point.isComplete
+                    ? _warning
+                    : (isPeak ? _navy : _primary),
                 borderRadius: const pw.BorderRadius.only(
                   topLeft: pw.Radius.circular(3),
                   topRight: pw.Radius.circular(3),
@@ -958,17 +1121,17 @@ class ReportPdfService {
       columnWidths: const {
         0: pw.FixedColumnWidth(28),
         1: pw.FlexColumnWidth(4.5),
-        2: pw.FlexColumnWidth(1.3),
-        3: pw.FlexColumnWidth(1.8),
+        2: pw.FlexColumnWidth(1.4),
+        3: pw.FlexColumnWidth(2.0),
       },
       children: [
         pw.TableRow(
           decoration: pw.BoxDecoration(color: _bgHeader),
           children: [
             _th('#'),
-            _th('Product Name'),
-            _th('Qty Sold', align: pw.TextAlign.right),
-            _th('Total Sales', align: pw.TextAlign.right),
+            _th('Product / Variant'),
+            _th('Net Qty', align: pw.TextAlign.right),
+            _th('Net Sales (Pre-Tax)', align: pw.TextAlign.right),
           ],
         ),
         for (int i = 0; i < products.length; i++)
@@ -979,12 +1142,22 @@ class ReportPdfService {
             children: [
               _td('${i + 1}', bold: true),
               _td(_safe(products[i].productName), bold: true),
-              _td('${products[i].unitsSold}', align: pw.TextAlign.right),
               _td(
-                _currency(products[i].revenue),
+                products[i].isQuantityComplete && products[i].unitsSold != null
+                    ? '${products[i].unitsSold}'
+                    : 'Incomplete (ver: ${products[i].verifiedBasisUnitsSold})',
+                align: pw.TextAlign.right,
+                color: products[i].isQuantityComplete
+                    ? _textPrimary
+                    : _warning,
+              ),
+              _td(
+                products[i].isRevenueComplete && products[i].revenue != null
+                    ? _currency(products[i].revenue!)
+                    : 'Incomplete (ver: ${_currency(products[i].verifiedBasisRevenue)})',
                 align: pw.TextAlign.right,
                 bold: true,
-                color: _navy,
+                color: products[i].isRevenueComplete ? _navy : _warning,
               ),
             ],
           ),
@@ -993,18 +1166,19 @@ class ReportPdfService {
   }
 
   // ---------------------------------------------------------------------------
-  // 3. Sales Details Table (Clean 6 Columns)
+  // 3. Sales Details Table (Canonical Active Sales, Clean 6 Columns)
   // ---------------------------------------------------------------------------
 
-  pw.Widget _buildSalesTable(List<Sale> sales) {
-    double sumTotal = 0;
-    double sumPaid = 0;
-    double sumDue = 0;
-    for (final s in sales) {
-      sumTotal += s.totalAmount;
-      sumPaid += s.paidAmount;
-      sumDue += s.dueAmount;
-    }
+  pw.Widget _buildSalesTable(
+    List<SaleAccountingResult> results,
+    PeriodSalesAccountingResult period,
+  ) {
+    final bool totalIncomplete =
+        !period.isRevenueComplete || period.netInvoiceSales == null;
+    final bool paidIncomplete =
+        !period.isDuePaymentComplete || period.netPaidAmount == null;
+    final bool dueIncomplete =
+        !period.isDuePaymentComplete || period.remainingAttributableDue == null;
 
     return pw.Table(
       border: pw.TableBorder.all(color: _border, width: 0.6),
@@ -1023,24 +1197,26 @@ class ReportPdfService {
             _th('Bill # & Date', lightText: true),
             _th('Customer', lightText: true),
             _th('Items Sold', lightText: true),
-            _th('Total', align: pw.TextAlign.right, lightText: true),
-            _th('Paid / Due', align: pw.TextAlign.right, lightText: true),
+            _th('Net Total', align: pw.TextAlign.right, lightText: true),
+            _th('Net Paid / Due', align: pw.TextAlign.right, lightText: true),
             _th('Status', align: pw.TextAlign.center, lightText: true),
           ],
         ),
-        for (int i = 0; i < sales.length; i++)
-          _buildSaleRow(sales[i], isAlternate: i.isOdd),
+        for (int i = 0; i < results.length; i++)
+          _buildSaleRow(results[i], isAlternate: i.isOdd),
         pw.TableRow(
           decoration: pw.BoxDecoration(color: _bgHeader),
           children: [
             _td('TOTAL', bold: true, color: _navy),
-            _td('${sales.length} bill(s)', color: _textSecondary),
+            _td('${results.length} active bill(s)', color: _textSecondary),
             _td(''),
             _td(
-              _currency(sumTotal),
+              totalIncomplete
+                  ? AccountingDisplayUtils.incompleteLabel
+                  : _currency(period.netInvoiceSales!),
               align: pw.TextAlign.right,
               bold: true,
-              color: _navy,
+              color: totalIncomplete ? _warning : _navy,
             ),
             pw.Padding(
               padding: const pw.EdgeInsets.symmetric(
@@ -1051,20 +1227,25 @@ class ReportPdfService {
                 crossAxisAlignment: pw.CrossAxisAlignment.end,
                 children: [
                   pw.Text(
-                    'Paid: ${_currency(sumPaid)}',
+                    paidIncomplete
+                        ? 'Paid: Incomplete'
+                        : 'Paid: ${_currency(period.netPaidAmount!)}',
                     style: pw.TextStyle(
                       fontSize: 7.5,
                       fontWeight: pw.FontWeight.bold,
-                      color: _success,
+                      color: paidIncomplete ? _warning : _success,
                     ),
                   ),
-                  if (sumDue > 0)
+                  if (dueIncomplete ||
+                      (period.remainingAttributableDue ?? 0.0) > 0.009)
                     pw.Text(
-                      'Due: ${_currency(sumDue)}',
+                      dueIncomplete
+                          ? 'Due: Incomplete'
+                          : 'Due: ${_currency(period.remainingAttributableDue!)}',
                       style: pw.TextStyle(
                         fontSize: 7.5,
                         fontWeight: pw.FontWeight.bold,
-                        color: _danger,
+                        color: dueIncomplete ? _warning : _danger,
                       ),
                     ),
                 ],
@@ -1077,7 +1258,11 @@ class ReportPdfService {
     );
   }
 
-  pw.TableRow _buildSaleRow(Sale sale, {required bool isAlternate}) {
+  pw.TableRow _buildSaleRow(
+    SaleAccountingResult acc, {
+    required bool isAlternate,
+  }) {
+    final sale = acc.sale;
     final invNo = _safe(InvoiceService.getInvoiceNumber(sale));
     final customerName = (sale.customerName?.trim().isNotEmpty == true)
         ? _safe(sale.customerName!.trim())
@@ -1085,20 +1270,31 @@ class ReportPdfService {
     final phone = (sale.customerPhone?.trim().isNotEmpty == true)
         ? _safe(sale.customerPhone!.trim())
         : null;
-    final status = _paymentStatus(sale);
+    final status = AccountingDisplayUtils.formatPaymentStatus(
+      acc.effectivePaymentStatus,
+      useShortPartial: true,
+    );
 
     final PdfColor fg;
     final PdfColor bg;
     if (status == 'Paid') {
       fg = _success;
       bg = _successLight;
-    } else if (status == 'Partial') {
+    } else if (status == 'Partial' || status == 'Incomplete') {
       fg = _warning;
       bg = _warningLight;
     } else {
       fg = _danger;
       bg = _dangerLight;
     }
+
+    final bool totalIncomplete =
+        !acc.isRevenueComplete || acc.netInvoiceSales == null;
+    final bool paymentIncomplete = !acc.isDuePaymentComplete;
+
+    final String itemsSummary = acc.returnedQuantity > 0
+        ? '${_formatSaleItems(sale)} (Ret: ${acc.returnedQuantity})'
+        : _formatSaleItems(sale);
 
     return pw.TableRow(
       decoration: pw.BoxDecoration(
@@ -1149,12 +1345,31 @@ class ReportPdfService {
             ],
           ),
         ),
-        _td(_formatSaleItems(sale)),
-        _td(
-          _currency(sale.totalAmount),
-          align: pw.TextAlign.right,
-          bold: true,
-          color: _navy,
+        _td(itemsSummary),
+        pw.Padding(
+          padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 5.5),
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.end,
+            children: [
+              pw.Text(
+                totalIncomplete
+                    ? AccountingDisplayUtils.incompleteLabel
+                    : _currency(acc.netInvoiceSales!),
+                style: pw.TextStyle(
+                  fontSize: 8,
+                  fontWeight: pw.FontWeight.bold,
+                  color: totalIncomplete ? _warning : _navy,
+                ),
+              ),
+              if (acc.isPartiallyReturned && !totalIncomplete) ...[
+                pw.SizedBox(height: 1),
+                pw.Text(
+                  'Orig: ${_currency(acc.originalGrossAmount)}',
+                  style: pw.TextStyle(fontSize: 6.8, color: _textMuted),
+                ),
+              ],
+            ],
+          ),
         ),
         pw.Padding(
           padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 5.5),
@@ -1162,17 +1377,25 @@ class ReportPdfService {
             crossAxisAlignment: pw.CrossAxisAlignment.end,
             children: [
               pw.Text(
-                'Paid: ${_currency(sale.paidAmount)}',
-                style: pw.TextStyle(fontSize: 7.5, color: _textSecondary),
+                paymentIncomplete || acc.netPaidAmount == null
+                    ? 'Paid: Incomplete'
+                    : 'Paid: ${_currency(acc.netPaidAmount!)}',
+                style: pw.TextStyle(
+                  fontSize: 7.5,
+                  color: paymentIncomplete ? _warning : _textSecondary,
+                ),
               ),
-              if (sale.dueAmount > 0) ...[
+              if (paymentIncomplete ||
+                  (acc.remainingAttributableDue ?? 0.0) > 0.009) ...[
                 pw.SizedBox(height: 1),
                 pw.Text(
-                  'Due: ${_currency(sale.dueAmount)}',
+                  paymentIncomplete || acc.remainingAttributableDue == null
+                      ? 'Due: Incomplete'
+                      : 'Due: ${_currency(acc.remainingAttributableDue!)}',
                   style: pw.TextStyle(
                     fontSize: 7.5,
                     fontWeight: pw.FontWeight.bold,
-                    color: _danger,
+                    color: paymentIncomplete ? _warning : _danger,
                   ),
                 ),
               ],
@@ -1185,6 +1408,10 @@ class ReportPdfService {
             crossAxisAlignment: pw.CrossAxisAlignment.center,
             children: [
               _badge(status, fg: fg, bg: bg),
+              if (acc.isPartiallyReturned) ...[
+                pw.SizedBox(height: 2),
+                _badge('Partial Ret.', fg: _warning, bg: _warningLight),
+              ],
               pw.SizedBox(height: 2),
               pw.Text(
                 _safe(sale.paymentMethod),
@@ -1235,46 +1462,172 @@ class ReportPdfService {
     }
 
     for (final ret in data.periodSaleReturns) {
-      final items = CartItem.decodeList(ret.itemsJson);
-      if (items.isNotEmpty) {
-        for (final item in items) {
-          lines.add(
-            _StockLine(
-              date: ret.returnDate,
-              party: _safe(ret.customerName),
-              tag: 'Customer Return (${_safe(ret.invoiceNo)})',
-              itemName: _safe(item.displayName),
-              quantity: item.quantity,
-              amount: item.subtotal,
-            ),
-          );
-        }
-      } else {
-        lines.add(
-          _StockLine(
-            date: ret.returnDate,
-            party: _safe(ret.customerName),
-            tag: 'Customer Return (${_safe(ret.invoiceNo)})',
-            itemName: 'Returned Item',
-            quantity: 1,
-            amount: ret.totalRefund,
-          ),
-        );
-      }
+      lines.addAll(_decodeReturnStockInLines(ret));
     }
 
     lines.sort((a, b) => b.date.compareTo(a.date));
     return lines;
   }
 
+  /// Safely decodes `SaleReturn.itemsJson` for Section 4 Stock Came In without
+  /// fabricating `quantity = 1` when an item map omits or has an invalid
+  /// `quantity` (null, non-numeric, negative, or non-integer).
+  List<_StockLine> _decodeReturnStockInLines(SaleReturn ret) {
+    final party = _safe(ret.customerName);
+    final tag = 'Customer Return (${_safe(ret.invoiceNo)})';
+    final fallbackAmount = ret.totalRefund + (ret.balanceDeducted ?? 0.0);
+
+    _StockLine unknownFallbackLine() => _StockLine(
+      date: ret.returnDate,
+      party: party,
+      tag: tag,
+      itemName: 'Returned Item (qty unknown)',
+      quantity: 0,
+      amount: fallbackAmount,
+    );
+
+    final rawJson = ret.itemsJson;
+    if (rawJson == null || rawJson.trim().isEmpty) {
+      return [unknownFallbackLine()];
+    }
+
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(rawJson);
+    } catch (_) {
+      return [unknownFallbackLine()];
+    }
+
+    if (decoded is! List || decoded.isEmpty) {
+      return [unknownFallbackLine()];
+    }
+
+    final result = <_StockLine>[];
+    for (final entry in decoded) {
+      if (entry is! Map) {
+        result.add(
+          _StockLine(
+            date: ret.returnDate,
+            party: party,
+            tag: tag,
+            itemName: 'Returned Item (qty unknown)',
+            quantity: 0,
+            amount: 0.0,
+          ),
+        );
+        continue;
+      }
+
+      final rawProductName = entry['product_name']?.toString().trim() ?? '';
+      final baseName = rawProductName.isNotEmpty
+          ? rawProductName
+          : 'Returned Item';
+      final rawVariantLabel = entry['variant_label']?.toString().trim() ?? '';
+      final displayName = rawVariantLabel.isNotEmpty
+          ? '$baseName ($rawVariantLabel)'
+          : baseName;
+
+      final rawQty = entry['quantity'];
+      final bool isValidQty =
+          rawQty is num &&
+          rawQty.isFinite &&
+          rawQty >= 0 &&
+          rawQty == rawQty.truncateToDouble();
+
+      final rawSubtotal = entry['subtotal'];
+      final double? validSubtotal =
+          rawSubtotal is num && rawSubtotal.isFinite && rawSubtotal >= 0
+          ? rawSubtotal.toDouble()
+          : null;
+
+      if (isValidQty) {
+        final qty = rawQty.toInt();
+        final rawUnitPrice = entry['unit_price'];
+        final double unitPrice =
+            rawUnitPrice is num && rawUnitPrice.isFinite && rawUnitPrice >= 0
+            ? rawUnitPrice.toDouble()
+            : 0.0;
+        result.add(
+          _StockLine(
+            date: ret.returnDate,
+            party: party,
+            tag: tag,
+            itemName: _safe(displayName),
+            quantity: qty,
+            amount: validSubtotal ?? (unitPrice * qty),
+          ),
+        );
+      } else {
+        result.add(
+          _StockLine(
+            date: ret.returnDate,
+            party: party,
+            tag: tag,
+            itemName: _safe('$displayName (qty unknown)'),
+            quantity: 0,
+            amount: validSubtotal ?? 0.0,
+          ),
+        );
+      }
+    }
+
+    return result;
+  }
+
+  /// Exposes computed Section 4 Stock In / Stock Out lines and totals for
+  /// deterministic unit testing without duplicating PDF parsing logic.
+  @visibleForTesting
+  ({
+    int totalStockIn,
+    int totalStockOut,
+    List<({String itemName, String tag, int quantity, double amount})>
+    stockInLines,
+    List<({String itemName, String tag, int quantity, double amount})>
+    stockOutLines,
+  })
+  extractStockMovementSummary(ReportPdfData data) {
+    final stockIn = _buildStockInLines(data);
+    final stockOut = _buildStockOutLines(data);
+    return (
+      totalStockIn: stockIn.fold<int>(0, (sum, line) => sum + line.quantity),
+      totalStockOut: stockOut.fold<int>(0, (sum, line) => sum + line.quantity),
+      stockInLines: stockIn
+          .map(
+            (line) => (
+              itemName: line.itemName,
+              tag: line.tag,
+              quantity: line.quantity,
+              amount: line.amount,
+            ),
+          )
+          .toList(growable: false),
+      stockOutLines: stockOut
+          .map(
+            (line) => (
+              itemName: line.itemName,
+              tag: line.tag,
+              quantity: line.quantity,
+              amount: line.amount,
+            ),
+          )
+          .toList(growable: false),
+    );
+  }
+
+  /// Physical Stock Out on original sale dates (Decision #4): includes ALL
+  /// original sales created in the period, including fully returned sales,
+  /// while financial KPIs in Sections 1–3 strictly exclude fully returned sales.
   List<_StockLine> _buildStockOutLines(ReportPdfData data) {
     final lines = <_StockLine>[];
 
-    for (final sale in data.periodSales) {
+    for (final sale in data.allPeriodSales) {
       final invNo = _safe(InvoiceService.getInvoiceNumber(sale));
       final customer = (sale.customerName?.trim().isNotEmpty == true)
           ? _safe(sale.customerName!.trim())
           : 'Walk-in Customer';
+      final tag = sale.isReturned == 1
+          ? 'Sold ($invNo, later returned)'
+          : 'Sold ($invNo)';
       final items = sale.cartItems;
       if (items.isNotEmpty) {
         for (final item in items) {
@@ -1282,7 +1635,7 @@ class ReportPdfService {
             _StockLine(
               date: sale.saleDate,
               party: customer,
-              tag: 'Sold ($invNo)',
+              tag: tag,
               itemName: _safe(item.displayName),
               quantity: item.quantity,
               amount: item.subtotal,
@@ -1294,7 +1647,7 @@ class ReportPdfService {
           _StockLine(
             date: sale.saleDate,
             party: customer,
-            tag: 'Sold ($invNo)',
+            tag: tag,
             itemName: _safe(sale.productName),
             quantity: sale.quantity,
             amount: sale.totalAmount,
@@ -1484,12 +1837,27 @@ class ReportPdfService {
   List<_ActivityLine> _buildActivities(ReportPdfData data) {
     final list = <_ActivityLine>[];
 
-    for (final s in data.periodSales) {
+    final accBySaleId = <int, SaleAccountingResult>{};
+    for (final res in data.salesAccounting.saleResults) {
+      if (res.sale.id != null) {
+        accBySaleId[res.sale.id!] = res;
+      }
+    }
+
+    for (final s in data.allPeriodSales) {
       final invNo = _safe(InvoiceService.getInvoiceNumber(s));
       final customer = (s.customerName?.trim().isNotEmpty == true)
           ? _safe(s.customerName!.trim())
           : 'Walk-in Customer';
-      final st = _paymentStatus(s);
+      final acc = s.id != null ? accBySaleId[s.id!] : null;
+      final st = acc != null
+          ? (acc.isFullyReturned
+                ? 'Returned'
+                : AccountingDisplayUtils.formatPaymentStatus(
+                    acc.effectivePaymentStatus,
+                    useShortPartial: true,
+                  ))
+          : (s.isReturned == 1 ? 'Returned' : s.paymentStatus);
       list.add(
         _ActivityLine(
           date: s.saleDate,
@@ -1505,6 +1873,21 @@ class ReportPdfService {
     }
 
     for (final r in data.periodSaleReturns) {
+      final String reversalDetails;
+      final String amountText;
+      if (r.balanceDeducted == null) {
+        reversalDetails =
+            'Cash: ${_currency(r.totalRefund)} | Bal. Deducted: Unknown (legacy)';
+        amountText = '-${_currency(r.totalRefund)}*';
+      } else if (r.balanceDeducted! > 0.009) {
+        reversalDetails =
+            'Cash: ${_currency(r.totalRefund)} | Bal. Deducted: ${_currency(r.balanceDeducted!)}';
+        amountText = '-${_currency(r.totalRefund + r.balanceDeducted!)}';
+      } else {
+        reversalDetails = 'Cash refund & stock restocked';
+        amountText = '-${_currency(r.totalRefund)}';
+      }
+
       list.add(
         _ActivityLine(
           date: r.returnDate,
@@ -1513,9 +1896,9 @@ class ReportPdfService {
           badgeBg: _dangerLight,
           party: _safe(r.customerName),
           details:
-              '${_safe(r.invoiceNo)} - Refunded & stock restocked'
+              '${_safe(r.invoiceNo)} - $reversalDetails'
               '${r.reason?.trim().isNotEmpty == true ? ' (${_safe(r.reason!.trim())})' : ''}',
-          amountText: '-${_currency(r.totalRefund)}',
+          amountText: amountText,
           amountColor: _danger,
         ),
       );

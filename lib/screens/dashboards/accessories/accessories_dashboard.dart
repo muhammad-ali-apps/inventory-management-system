@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../models/dashboard_models.dart';
 import '../../../models/product_model.dart';
 import '../../../models/sale_model.dart';
+import '../../../utils/accounting_display_utils.dart';
 import '../../../utils/constants.dart';
 import '../../../widgets/dashboard/accessories/accessories_widgets.dart';
 import '../../../widgets/dashboard/common/dashboard_toolbar.dart';
@@ -100,6 +101,11 @@ class AccessoriesDashboard extends StatelessWidget {
 
         const SizedBox(height: 16),
 
+        if (data.hasSalesAccountingWarnings) ...[
+          _buildAccountingWarningBanner(),
+          const SizedBox(height: 14),
+        ],
+
         // 2. Four Compact KPI Cards in One Desktop Row
         _buildKpiRow(alertTotal),
 
@@ -110,8 +116,12 @@ class AccessoriesDashboard extends StatelessWidget {
           buckets: data.chartBuckets,
           rangeDescription: data.rangeDescription,
           totalSales: data.periodSales,
+          totalSalesVerifiedBasis: data.periodSalesVerifiedBasis,
+          incompleteSalesCount: data.periodIncompleteRevenueCount,
           totalNetPurchases: data.periodNetPurchases,
           totalSalesProfit: data.periodSalesProfit,
+          totalSalesProfitVerifiedBasis: data.periodSalesProfitVerifiedBasis,
+          incompleteProfitCount: data.periodIncompleteProfitCount,
         ),
 
         const SizedBox(height: 16),
@@ -210,16 +220,85 @@ class AccessoriesDashboard extends StatelessWidget {
     );
   }
 
+  Widget _buildAccountingWarningBanner() {
+    final periodSummary = AccountingDisplayUtils.buildPeriodWarningSummary(
+      data.periodSalesAccounting.hasWarnings ||
+              !data.periodSalesAccounting.isRevenueComplete ||
+              !data.periodSalesAccounting.isProfitComplete
+          ? data.periodSalesAccounting
+          : data.todaySalesAccounting,
+    );
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.warningLight,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.warning.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.warning_amber_rounded,
+            size: 18,
+            color: AppColors.warning,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              periodSummary,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildKpiRow(int alertTotal) {
+    final bool todaySalesIncomplete = data.todaySales == null;
+    final bool todayProfitIncomplete = data.todaySalesProfit == null;
+
+    final String todayValue = todaySalesIncomplete
+        ? AccountingDisplayUtils.incompleteLabel
+        : DashboardFormatters.currency(data.todaySales!);
+
+    final String todaySubtitle;
+    if (todaySalesIncomplete) {
+      todaySubtitle = AccountingDisplayUtils.verifiedBasisCurrencyNote(
+        data.todaySalesVerifiedBasis,
+        data.todayIncompleteRevenueCount,
+      );
+    } else if (todayProfitIncomplete) {
+      todaySubtitle =
+          '${data.todaySalesCount} sale${data.todaySalesCount == 1 ? '' : 's'} today • Gross Profit: Incomplete (${data.todayIncompleteProfitCount})';
+    } else {
+      todaySubtitle =
+          '${data.todaySalesCount} sale${data.todaySalesCount == 1 ? '' : 's'} today • Gross Profit: ${DashboardFormatters.currency(data.todaySalesProfit!)}';
+    }
+
     final cards = [
       DashboardKpiCard(
-        title: "Today's Sales",
-        value: DashboardFormatters.currency(data.todaySales),
-        subtitle:
-            '${data.todaySalesCount} sale${data.todaySalesCount == 1 ? '' : 's'} today • Profit: ${DashboardFormatters.currency(data.todaySalesProfit)}',
+        title: "Today's Net Sales",
+        value: todayValue,
+        subtitle: todaySubtitle,
         icon: Icons.payments_outlined,
-        accentColor: AppColors.primary,
-        iconBgColor: AppColors.primaryLight,
+        accentColor: todaySalesIncomplete
+            ? AppColors.warning
+            : AppColors.primary,
+        iconBgColor: todaySalesIncomplete
+            ? AppColors.warningLight
+            : AppColors.primaryLight,
+        valueColor: todaySalesIncomplete ? AppColors.warning : null,
+        showWarningIcon: todaySalesIncomplete,
+        badgeText: (!todaySalesIncomplete && todayProfitIncomplete)
+            ? 'Profit Incomplete'
+            : null,
         onTap: () => onNavigate('/sales'),
       ),
       DashboardKpiCard(

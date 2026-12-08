@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/dashboard_models.dart';
 import '../../models/sale_model.dart';
+import '../../utils/accounting_display_utils.dart';
 import '../../utils/constants.dart';
 
 enum _TransactionFilter { all, sales, purchases }
@@ -467,42 +468,78 @@ class _TransactionRowState extends State<_TransactionRow> {
               ),
             ),
 
-            // Amount (+ Profit on Sales, or Returned amount on Returned Purchases)
+            // Amount (+ Profit on Sales, or Returned amount on Returned Sales/Purchases)
             Expanded(
               flex: 15,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(
-                    DashboardFormatters.currency(item.amount),
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: item.isReturnedSale ||
-                              item.purchaseReturnState ==
-                                  PurchaseReturnState.fullyReturned
-                          ? AppColors.textMuted
-                          : AppColors.textPrimary,
-                      decoration: item.isReturnedSale ||
-                              item.purchaseReturnState ==
-                                  PurchaseReturnState.fullyReturned
-                          ? TextDecoration.lineThrough
-                          : null,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  if (isSale && !item.isReturnedSale && item.profit != null)
-                    Text(
-                      '${item.profit! >= 0 ? '+' : ''}${DashboardFormatters.currency(item.profit!)} profit',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                        color: item.profit! >= 0
-                            ? AppColors.success
-                            : AppColors.danger,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isSale && item.isAmountIncomplete) ...[
+                        const Icon(
+                          Icons.warning_amber_rounded,
+                          size: 13,
+                          color: AppColors.warning,
+                        ),
+                        const SizedBox(width: 3),
+                      ],
+                      Text(
+                        isSale && item.isAmountIncomplete
+                            ? AccountingDisplayUtils.incompleteLabel
+                            : DashboardFormatters.currency(item.amount),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: isSale && item.isAmountIncomplete
+                              ? AppColors.warning
+                              : (item.isReturnedSale ||
+                                      item.purchaseReturnState ==
+                                          PurchaseReturnState.fullyReturned
+                                  ? AppColors.textMuted
+                                  : AppColors.textPrimary),
+                          decoration: item.isReturnedSale ||
+                                  item.purchaseReturnState ==
+                                      PurchaseReturnState.fullyReturned
+                              ? TextDecoration.lineThrough
+                              : null,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
-                    )
-                  else if (!isSale &&
+                    ],
+                  ),
+                  if (isSale && !item.isReturnedSale) ...[
+                    if (item.isProfitIncomplete)
+                      const Text(
+                        'Profit: Incomplete',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.warning,
+                        ),
+                      )
+                    else if (item.profit != null)
+                      Text(
+                        '${item.profit! >= 0 ? '+' : ''}${DashboardFormatters.currency(item.profit!)} profit',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: item.profit! >= 0
+                              ? AppColors.success
+                              : AppColors.danger,
+                        ),
+                      ),
+                    if (item.isPartiallyReturnedSale && item.returnedAmount > 0)
+                      Text(
+                        'Ret: ${DashboardFormatters.currency(item.returnedAmount)}',
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.warning,
+                        ),
+                      ),
+                  ] else if (!isSale &&
                       item.purchaseReturnState ==
                           PurchaseReturnState.partiallyReturned)
                     Text(
@@ -570,7 +607,9 @@ class _TransactionRowState extends State<_TransactionRow> {
         bg: AppColors.dangerLight,
       );
     }
-    if (item.purchaseReturnState == PurchaseReturnState.partiallyReturned) {
+    if (item.isPartiallyReturnedSale ||
+        item.purchaseReturnState == PurchaseReturnState.partiallyReturned ||
+        item.statusLabel.toLowerCase() == 'incomplete') {
       return const _StatusStyle(
         fg: AppColors.warning,
         bg: AppColors.warningLight,
